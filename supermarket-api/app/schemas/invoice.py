@@ -118,6 +118,11 @@ class InvoicePrintData(BaseModel):
     points_redeemed: int = 0
     # Customer's points balance right after this bill
     points_balance: Optional[int] = None
+    # Special Sale: part left unpaid at checkout, still owed on this bill now, and the
+    # customer's total due right after this bill
+    credit_amount: float = 0
+    amount_due: float = 0
+    customer_due: Optional[float] = None
     footer_text: Optional[str] = None
     is_duplicate: bool = False
 

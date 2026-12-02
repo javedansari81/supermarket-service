@@ -15,6 +15,8 @@ class Token(BaseModel):
     role: str
     tenant_id: int
     tenant_name: str
+    # Admin, or a user the admin allowed to use the Special Sale screen
+    can_special_sale: bool = False
 
 
 class TokenData(BaseModel):

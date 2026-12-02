@@ -10,7 +10,7 @@ import {
 } from '@mui/material';
 import Grid from '@mui/material/Grid';
 import { DataGrid, GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
-import { Search, Refresh, Visibility, Edit, Print, Tune } from '@mui/icons-material';
+import { Search, Refresh, Visibility, Edit, Print, Tune, AccountBalanceWallet } from '@mui/icons-material';
 import dayjs from 'dayjs';
 import api from '../services/api';
 import PageHeader from '../components/layout/PageHeader';
@@ -18,6 +18,7 @@ import { ListToolbar, RowAction, humanize } from '../components/common/ListParts
 import { API_ENDPOINTS } from '../config/api';
 import { Customer, CustomerSale, LoyaltyHistory, PaginatedResponse } from '../types';
 import { printReceipt } from '../services/receipt';
+import CustomerCreditDialog from '../components/sales/CustomerCreditDialog';
 import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 
@@ -59,6 +60,7 @@ const Customers: React.FC = () => {
   const [adjustForm, setAdjustForm] = useState({ points: '', remarks: '' });
   const [adjusting, setAdjusting] = useState(false);
   const [editCustomer, setEditCustomer] = useState<Customer | null>(null);
+  const [duesFor, setDuesFor] = useState<number | null>(null);
   const [form, setForm] = useState({ customer_name: '', customer_gstin: '' });
   const gstValid = !form.customer_gstin || GSTIN_REGEX.test(form.customer_gstin);
   const adjustPoints = parseInt(adjustForm.points, 10);
@@ -148,9 +150,14 @@ const Customers: React.FC = () => {
     { field: 'total_spent', headerName: 'Total Spent', width: 130, type: 'number',
       renderCell: (p: GridRenderCellParams) => `₹${money(p.value)}` },
     { field: 'points_balance', headerName: 'Points', width: 90, type: 'number' },
+    { field: 'credit_balance', headerName: 'Owes', width: 110, type: 'number',
+      renderCell: (p: GridRenderCellParams) => Number(p.value) > 0
+        ? <Typography variant="body2" color="warning.main" fontWeight={700} sx={{ lineHeight: 'inherit' }}>₹{money(p.value)}</Typography>
+        : '-' },
     { field: 'last_visit', headerName: 'Last Visit', width: 120, renderCell: (p: GridRenderCellParams) => fmtDate(p.value) },
-    { field: 'actions', headerName: '', width: 100, sortable: false, align: 'right', renderCell: (p: GridRenderCellParams) => (
+    { field: 'actions', headerName: '', width: 130, sortable: false, align: 'right', renderCell: (p: GridRenderCellParams) => (
       <>
+        <RowAction title="Dues and payments" icon={<AccountBalanceWallet fontSize="small" />} onClick={() => setDuesFor(p.row.id)} />
         <RowAction title="Purchase history" icon={<Visibility fontSize="small" />} onClick={() => openView(p.row)} />
         <RowAction title="Edit" icon={<Edit fontSize="small" />} onClick={() => openEdit(p.row)} />
       </>
@@ -175,6 +182,8 @@ const Customers: React.FC = () => {
           onPaginationModelChange={(model) => { setPage(model.page); setPageSize(model.pageSize); }}
           pageSizeOptions={[10, 25, 50]} autoHeight disableRowSelectionOnClick />
       </Card>
+
+      <CustomerCreditDialog customerId={duesFor} onClose={() => setDuesFor(null)} onChange={fetchCustomers} />
 
       <Dialog open={!!viewCustomer} onClose={() => setViewCustomer(null)} maxWidth="md" fullWidth>
         <DialogTitle>

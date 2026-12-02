@@ -19,6 +19,7 @@ class UserCreate(UserBase):
     """Schema for creating a user"""
     password: str = Field(..., min_length=6)
     role_id: int
+    can_special_sale: bool = False
 
     @field_validator("username")
     @classmethod
@@ -36,6 +37,8 @@ class UserUpdate(BaseModel):
     contact_no: Optional[str] = None
     role_id: Optional[int] = None
     status: Optional[Literal["active", "inactive"]] = None
+    # Allowed to use the Special Sale screen (admins always are)
+    can_special_sale: Optional[bool] = None
 
 
 class RoleResponse(BaseModel):
@@ -54,6 +57,7 @@ class UserResponse(UserBase, TimestampSchema):
     status: str
     last_login: Optional[datetime] = None
     role: Optional[RoleResponse] = None
+    can_special_sale: bool = False
 
 
 class UserListResponse(BaseModel):

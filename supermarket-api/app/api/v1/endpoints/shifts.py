@@ -22,8 +22,10 @@ from app.models.user import User
 from app.schemas.cashier_shift import (
     ShiftOpen, CashMovementCreate, ShiftClose, ShiftApprove, ShiftResponse, CurrentShiftResponse,
     ShiftListResponse, ShiftMovementResponse, ShiftCash, DenominationRow, ShiftModeRow,
-    ShiftCashierRow, ShiftReport
+    ShiftCashierRow, ShiftReport, DuesModeRow
 )
+from app.core.credit import CREDIT_MODE
+from app.models.customer_credit import CustomerPayment
 from app.api.deps import get_current_supervisor_user, get_tenant_context, TenantContext
 from app.api.v1.endpoints.reports import IST, PAYMENT_MODES, POINTS_MODE, ist_day_start_utc
 
@@ -89,15 +91,18 @@ def mode_rows(db: Session, shift: CashierShift) -> List[ShiftModeRow]:
     collected = paid(Sale.shift_id == shift.id)
     voided = paid(Sale.void_shift_id == shift.id)
     refunded: Dict[str, Decimal] = {}
-    for mode, money, points in db.query(
+    for mode, money, points, credit in db.query(
         SaleReturn.refund_mode,
-        func.sum(SaleReturn.total_amount - SaleReturn.points_refund_amount),
-        func.sum(SaleReturn.points_refund_amount)
+        func.sum(SaleReturn.total_amount - SaleReturn.points_refund_amount
+                 - SaleReturn.credit_adjusted),
+        func.sum(SaleReturn.points_refund_amount),
+        func.sum(SaleReturn.credit_adjusted)
     ).filter(SaleReturn.shift_id == shift.id).group_by(SaleReturn.refund_mode).all():
         refunded[POINTS_MODE] = refunded.get(POINTS_MODE, ZERO) + Decimal(points or 0)
+        refunded[CREDIT_MODE] = refunded.get(CREDIT_MODE, ZERO) + Decimal(credit or 0)
         refunded[mode] = refunded.get(mode, ZERO) + Decimal(money or 0)
     rows = []
-    for mode in PAYMENT_MODES:
+    for mode in PAYMENT_MODES + (CREDIT_MODE,):
         c, r, v = (Decimal(d.get(mode) or 0) for d in (collected, refunded, voided))
         if c or r or v:
             rows.append(ShiftModeRow(mode=mode, collected=c, refunded=r, voided=v, net=c - r - v))
@@ -137,6 +142,13 @@ def build_report(db: Session, shift: CashierShift) -> ShiftReport:
         void_count=db.query(func.count(Sale.id)).filter(Sale.void_shift_id == shift.id).scalar(),
         return_count=db.query(func.count(SaleReturn.id)).filter(SaleReturn.shift_id == shift.id).scalar(),
         variance_limit=variance_limit(db, shift.tenant_id),
+        dues_collected=[
+            DuesModeRow(mode=mode, payments=count, amount=Decimal(amount or 0))
+            for mode, count, amount in db.query(
+                CustomerPayment.mode, func.count(CustomerPayment.id), func.sum(CustomerPayment.amount)
+            ).filter(CustomerPayment.shift_id == shift.id).group_by(CustomerPayment.mode)
+            .order_by(CustomerPayment.mode).all()
+        ],
     )
 
 

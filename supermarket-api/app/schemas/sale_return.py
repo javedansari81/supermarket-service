@@ -82,6 +82,8 @@ class SaleReturnResponse(BaseModel):
     points_refunded: int = 0
     points_refund_amount: Decimal = Decimal("0")
     points_reversed: int = 0
+    # Taken off the bill's unpaid balance instead of refunded
+    credit_adjusted: Decimal = Decimal("0")
     reason: Optional[str] = None
     window_override: bool
     created_by: Optional[int] = None
@@ -127,6 +129,8 @@ class ReturnableSale(BaseModel):
     payment_mode: Optional[str] = None
     total_amount: Decimal
     returned_amount: Decimal
+    # Still owed on the bill; a return reduces it before anything is refunded
+    amount_due: Decimal = Decimal("0")
     days_since_sale: int
     return_window_days: int
     within_window: bool

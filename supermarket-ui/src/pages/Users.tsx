@@ -5,7 +5,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   Box, Button, Card, TextField,
   Dialog, DialogTitle, DialogContent, DialogActions,
-  FormControl, InputLabel, Select, MenuItem, Chip, InputAdornment,
+  FormControl, InputLabel, Select, MenuItem, Chip, InputAdornment, FormControlLabel, Switch,
 } from '@mui/material';
 import Grid from '@mui/material/Grid';
 import { DataGrid, GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
@@ -39,7 +39,7 @@ const Users: React.FC = () => {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [editUser, setEditUser] = useState<User | null>(null);
-  const [formData, setFormData] = useState({ username: '', email: '', full_name: '', password: '', role_id: '', status: 'active' });
+  const [formData, setFormData] = useState({ username: '', email: '', full_name: '', password: '', role_id: '', status: 'active', can_special_sale: false });
   const [newPassword, setNewPassword] = useState('');
   const [roles, setRoles] = useState<Role[]>([]);
 
@@ -68,10 +68,10 @@ const Users: React.FC = () => {
       setEditUser(user);
       const roleId = user.role_id ?? (typeof user.role === 'object' ? user.role?.id : undefined);
       setFormData({ username: user.username, email: user.email || '', full_name: user.full_name || '',
-        password: '', role_id: roleId ? String(roleId) : '', status: user.status });
+        password: '', role_id: roleId ? String(roleId) : '', status: user.status, can_special_sale: !!user.can_special_sale });
     } else {
       setEditUser(null);
-      setFormData({ username: '', email: '', full_name: '', password: '', role_id: roleIdByName('cashier'), status: 'active' });
+      setFormData({ username: '', email: '', full_name: '', password: '', role_id: roleIdByName('cashier'), status: 'active', can_special_sale: false });
     }
     setDialogOpen(true);
   };
@@ -82,7 +82,7 @@ const Users: React.FC = () => {
     if (!formData.role_id) { toast.error('Please select a role'); return; }
     try {
       const data: any = { email: formData.email.trim() || null, full_name: formData.full_name.trim() || null,
-        role_id: parseInt(formData.role_id) };
+        role_id: parseInt(formData.role_id), can_special_sale: formData.can_special_sale };
       if (editUser) {
         data.status = formData.status;
         await api.put(`${API_ENDPOINTS.USERS}/${editUser.id}`, data);
@@ -129,6 +129,10 @@ const Users: React.FC = () => {
     { field: 'status', headerName: 'Status', width: 100, renderCell: (params: GridRenderCellParams) => (
       <StatusChip status={params.value} />
     )},
+    { field: 'can_special_sale', headerName: 'Special Sale', width: 120, renderCell: (params: GridRenderCellParams) => {
+      const isAdminRow = (params.row.role?.role_name || params.row.role) === 'admin';
+      return isAdminRow || params.value ? <Chip size="small" color="success" variant="outlined" label="Allowed" /> : '-';
+    }},
     { field: 'actions', headerName: '', width: 130, sortable: false, align: 'right', renderCell: (params: GridRenderCellParams) => (
       <>
         <RowAction title="Edit" icon={<Edit fontSize="small" />} onClick={() => handleOpenDialog(params.row)} />
@@ -178,6 +182,19 @@ const Users: React.FC = () => {
               <Select value={formData.status} label="Status" onChange={(e) => setFormData({ ...formData, status: e.target.value })}>
                 <MenuItem value="active">Active</MenuItem><MenuItem value="inactive">Inactive</MenuItem>
               </Select></FormControl></Grid>
+            <Grid size={12}>
+              {(() => {
+                const isAdminRole = roles.find(r => String(r.id) === formData.role_id)?.role_name === 'admin';
+                return (
+                  <FormControlLabel
+                    control={<Switch checked={isAdminRole || formData.can_special_sale} disabled={isAdminRole}
+                      onChange={(e) => setFormData({ ...formData, can_special_sale: e.target.checked })} />}
+                    label={isAdminRole ? 'Special Sale access (admins always have it)'
+                      : 'Special Sale access: change rates (never below purchase cost) and leave a balance'}
+                  />
+                );
+              })()}
+            </Grid>
           </Grid>
         </DialogContent>
         <DialogActions>

@@ -10,18 +10,23 @@ from app.schemas.settings import GSTIN_PATTERN, GST_STATE_CODES
 from app.schemas.customer import normalize_mobile
 from app.core.coupons import normalize_code
 
-PaymentMode = Literal["cash", "card", "upi", "points"]
+PaymentMode = Literal["cash", "card", "upi", "points", "credit"]
+SaleType = Literal["regular", "special"]
+Rate = Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)]
 
 
 class SaleItemCreate(BaseModel):
     """Schema for creating a sale item. batch_id is required for a packed item whose
     in-stock batches have different MRPs; otherwise stock is taken first expiry first.
     The near-expiry discount applies unless skip_clearance; of it, a running offer and
-    the bill's coupon, the one saving the most wins."""
+    the bill's coupon, the one saving the most wins.
+    unit_price (Special Sale only) is the rate agreed with the customer, per unit or per kg;
+    it must not be below purchase cost or above MRP, and replaces any other discount."""
     product_id: int
     quantity: Decimal
     batch_id: Optional[int] = None
     skip_clearance: bool = False
+    unit_price: Optional[Rate] = None
 
 
 class SaleItemResponse(BaseModel):
@@ -76,8 +81,11 @@ class SalePaymentResponse(BaseModel):
 class SaleCreate(BaseModel):
     """Schema for creating a sale. Without payments the whole bill is paid by payment_mode;
     with payments their amounts must add up to the bill total. cash_tendered is the cash
-    handed over, at least the cash amount; the rest is given back as change."""
+    handed over, at least the cash amount; the rest is given back as change.
+    sale_type 'special' (Special Sale screen, users the admin allows) may change item rates
+    and leave part of the bill on the customer's balance with a 'credit' payment."""
     items: List[SaleItemCreate]
+    sale_type: SaleType = "regular"
     payment_mode: PaymentMode = "cash"
     payments: Optional[List[SalePaymentCreate]] = None
     cash_tendered: Optional[Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)]] = None
@@ -162,6 +170,12 @@ class SaleResponse(TimestampSchema):
     points_redeemed: int = 0
     # Customer's points balance after the bill (set on checkout)
     points_balance: Optional[int] = None
+    sale_type: str = "regular"
+    # Put on the customer's balance at checkout, and still owed on this bill
+    credit_amount: Decimal = Decimal("0")
+    amount_due: Decimal = Decimal("0")
+    # Customer's total due after the bill (set on checkout of a bill with a customer)
+    customer_balance: Optional[Decimal] = None
     remarks: Optional[str]
     status: str
     voided_at: Optional[datetime] = None
@@ -171,6 +185,54 @@ class SaleResponse(TimestampSchema):
     cashier_name: Optional[str] = None
     invoice_id: Optional[int] = None
     invoice_no: Optional[str] = None
+
+
+class SpecialPriceCheckRequest(BaseModel):
+    """Cart of the Special Sale screen; nothing is saved"""
+    items: List[SaleItemCreate]
+
+
+class SpecialPriceLimit(BaseModel):
+    """Allowed rates for one cart line (purchase cost itself is never returned).
+    min_rate is None when the product has no purchase cost, so its rate cannot change."""
+    index: int
+    product_id: int
+    selling_price: Decimal
+    mrp: Optional[Decimal] = None
+    min_rate: Optional[Decimal] = None
+    max_rate: Decimal
+    can_change: bool
+
+
+class SpecialPriceCheckResponse(BaseModel):
+    items: List[SpecialPriceLimit]
+    max_discount_percent: Optional[Decimal] = None
+
+
+class SpecialRateRow(BaseModel):
+    """A sale line sold at a changed rate"""
+    sale_id: int
+    sale_no: str
+    sale_date: datetime
+    customer_name: Optional[str] = None
+    customer_phone: Optional[str] = None
+    product_name: str
+    quantity: Decimal
+    unit_type: Optional[str] = None
+    selling_price: Decimal
+    rate_charged: Decimal
+    discount_amount: Decimal
+    line_total: Decimal
+    status: str
+    created_by_name: Optional[str] = None
+
+
+class SpecialRateReport(BaseModel):
+    items: List[SpecialRateRow]
+    total: int
+    page: int
+    page_size: int
+    total_discount: Decimal
 
 
 class SaleListResponse(BaseModel):

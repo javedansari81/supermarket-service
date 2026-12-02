@@ -92,6 +92,15 @@ export const API_ENDPOINTS = {
   COUPONS: '/coupons',
   COUPON_CHECK: '/sales/coupon-check',
 
+  // Special Sale (negotiated rates; balance left unpaid)
+  SPECIAL_PRICE_CHECK: '/sales/special/price-check',
+  SPECIAL_RATES: '/sales/special-rates',
+
+  // Customer credit (dues)
+  CREDIT_CUSTOMERS: '/credit/customers',
+  CREDIT_PAYMENTS: '/credit/payments',
+  CREDIT_DUES: '/credit/dues',
+
   // Customers
   CUSTOMERS: '/customers',
   CUSTOMER_LOOKUP: '/customers/lookup',

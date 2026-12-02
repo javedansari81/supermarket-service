@@ -67,6 +67,9 @@ class CustomerResponse(BaseModel):
     points_balance: int = 0
     points_value: Decimal = Decimal("0")
     points_expires_at: Optional[datetime] = None
+    # Amount owed from Special Sale bills, and the most the customer may owe (None = no limit)
+    credit_balance: Decimal = Decimal("0")
+    credit_limit: Optional[Decimal] = None
     created_at: datetime
 
     model_config = {"from_attributes": True}

@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.models.cashier_shift import CashierShift, ShiftCashMovement
+from app.models.customer_credit import CustomerPayment
 from app.models.sale import Sale, SalePayment
 from app.models.sale_return import SaleReturn
 from app.models.tenant_setting import TenantSetting
@@ -74,11 +75,13 @@ class CashSummary:
     cash_voids: Decimal
     cash_in: Decimal
     cash_out: Decimal
+    # Customer dues collected in cash during the shift
+    dues_cash: Decimal = ZERO
 
     @property
     def expected_cash(self) -> Decimal:
         return (self.opening_float + self.cash_sales - self.cash_refunds - self.cash_voids
-                + self.cash_in - self.cash_out)
+                + self.cash_in - self.cash_out + self.dues_cash)
 
 
 def _cash_paid(db: Session, *conditions) -> Decimal:
@@ -90,8 +93,11 @@ def _cash_paid(db: Session, *conditions) -> Decimal:
 def cash_summary(db: Session, shift: CashierShift) -> CashSummary:
     """Cash movements of the drawer during the shift"""
     refunds = db.query(
-        func.coalesce(func.sum(SaleReturn.total_amount - SaleReturn.points_refund_amount), 0)
+        func.coalesce(func.sum(SaleReturn.total_amount - SaleReturn.points_refund_amount
+                               - SaleReturn.credit_adjusted), 0)
     ).filter(SaleReturn.shift_id == shift.id, SaleReturn.refund_mode == CASH_MODE).scalar()
+    dues_cash = db.query(func.coalesce(func.sum(CustomerPayment.amount), 0)).filter(
+        CustomerPayment.shift_id == shift.id, CustomerPayment.mode == CASH_MODE).scalar()
     moved = dict(db.query(
         ShiftCashMovement.movement_type, func.sum(ShiftCashMovement.amount)
     ).filter(ShiftCashMovement.shift_id == shift.id).group_by(ShiftCashMovement.movement_type).all())
@@ -102,6 +108,7 @@ def cash_summary(db: Session, shift: CashierShift) -> CashSummary:
         cash_voids=_cash_paid(db, Sale.void_shift_id == shift.id),
         cash_in=Decimal(moved.get(ShiftCashMovement.TYPE_IN) or 0),
         cash_out=Decimal(moved.get(ShiftCashMovement.TYPE_OUT) or 0),
+        dues_cash=Decimal(dues_cash),
     )
 
 

@@ -117,6 +117,8 @@ class ShiftCash(BaseModel):
     cash_voids: Decimal
     cash_in: Decimal
     cash_out: Decimal
+    # Customer dues collected in cash
+    dues_cash: Decimal = Decimal("0")
     expected_cash: Decimal
 
 
@@ -134,6 +136,12 @@ class ShiftModeRow(BaseModel):
     refunded: Decimal
     voided: Decimal
     net: Decimal
+
+
+class DuesModeRow(BaseModel):
+    mode: str
+    payments: int
+    amount: Decimal
 
 
 class ShiftCashierRow(BaseModel):
@@ -154,3 +162,5 @@ class ShiftReport(ShiftResponse):
     void_count: int = 0
     return_count: int = 0
     variance_limit: Decimal
+    # Customer dues collected during the shift, per mode (cash, card, upi)
+    dues_collected: List[DuesModeRow] = []

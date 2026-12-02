@@ -1,7 +1,7 @@
 """
 User model for authentication and authorization
 """
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime
+from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Boolean
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 from app.models.base import TimestampMixin, StatusMixin
@@ -21,6 +21,8 @@ class User(Base, TimestampMixin, StatusMixin):
     full_name = Column(String(200))
     contact_no = Column(String(20))
     last_login = Column(DateTime)
+    # Admin lets this user use the Special Sale screen (admins always can)
+    can_special_sale = Column(Boolean, default=False, nullable=False, server_default='false')
     created_by = Column(Integer, ForeignKey('users.id'))
     
     # Relationships

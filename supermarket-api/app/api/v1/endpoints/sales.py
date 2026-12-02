@@ -4,7 +4,7 @@ Sales/Billing endpoints
 from dataclasses import dataclass
 from typing import List, Optional
 from datetime import datetime, date
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import func
@@ -18,6 +18,8 @@ from app.core.coupons import (SOURCE_COUPON, CouponLine, find_coupon, check_coup
 from app.core.loyalty import (POINTS_MODE, get_loyalty_settings, lock_customer, expire_if_due,
                               post_points, points_to_earn, points_to_redeem)
 from app.core.shifts import shift_for_cash
+from app.core import credit as credit_ledger
+from app.core.credit import CREDIT_MODE
 from app.models.audit_log import AuditLog
 from app.models.loyalty_transaction import LoyaltyTransaction
 from app.models.sale import Sale, SaleItem, SalePayment
@@ -27,10 +29,14 @@ from app.models.stock_movement import StockMovement
 from app.models.invoice import Invoice
 from app.models.tenant_setting import TenantSetting
 from app.models.user import User
-from app.schemas.sale import SaleCreate, SaleResponse, SaleListResponse
+from app.schemas.sale import (SaleCreate, SaleResponse, SaleListResponse, SpecialPriceCheckRequest,
+                              SpecialPriceCheckResponse, SpecialPriceLimit, SpecialRateRow,
+                              SpecialRateReport)
 from app.schemas.coupon import CouponCheckRequest, CouponCheckResponse, CouponCheckItem
 from app.api.v1.endpoints.reports import IST_OFFSET
-from app.api.deps import get_current_user, get_tenant_context, TenantContext
+from app.api.deps import (get_current_user, get_tenant_context, TenantContext,
+                          get_current_supervisor_user, has_special_sale_access,
+                          get_special_sale_user)
 from app.api.v1.endpoints.settings import build_store_settings
 from app.api.v1.endpoints.invoices import create_invoice_for_sale, format_place_of_supply
 from app.api.v1.endpoints.customers import upsert_customer_for_sale
@@ -38,6 +44,9 @@ from app.api.v1.endpoints.held_bills import held_bill_query
 from app.models.held_bill import HeldBill
 
 router = APIRouter()
+
+SOURCE_SPECIAL = "special"
+SPECIAL_MAX_DISCOUNT_KEY = "special_sale_max_discount_percent"
 
 
 def generate_sale_no(db: Session, tenant_id: int) -> str:
@@ -187,6 +196,89 @@ def apply_coupon(db: Session, tenant_id: int, code: str, customer_phone: Optiona
     return coupon, result
 
 
+def special_max_percent(db: Session, tenant_id: int) -> Optional[Decimal]:
+    """Most a Special Sale rate may be below the selling price, in %; None = no limit
+    (the purchase cost floor applies either way)"""
+    value = get_setting(db, tenant_id, SPECIAL_MAX_DISCOUNT_KEY, "").strip()
+    try:
+        percent = Decimal(value) if value else None
+    except ArithmeticError:
+        return None
+    return percent if percent is not None and 0 < percent < 100 else None
+
+
+def round_up_cents(value: Decimal) -> Decimal:
+    return Decimal(value).quantize(CENTS, rounding=ROUND_CEILING)
+
+
+def rate_limits(line: PricedLine, max_percent: Optional[Decimal]):
+    """(lowest, highest) rate allowed on a Special Sale line. Lowest is the purchase cost
+    (or the max % below the selling price, if higher); None when there is no purchase cost.
+    Highest is the MRP (selling price when there is no MRP)."""
+    highest = Decimal(line.mrp) if line.mrp and line.mrp > 0 else Decimal(line.unit_price)
+    cost = Decimal(line.unit_cost) if line.unit_cost else None
+    if not cost or cost <= 0:
+        return None, highest
+    lowest = round_up_cents(cost)
+    if max_percent:
+        lowest = max(lowest, round_up_cents(Decimal(line.unit_price) * (100 - max_percent) / 100))
+    return lowest, highest
+
+
+def apply_special_rates(lines: List[PricedLine], items, max_percent: Optional[Decimal]) -> None:
+    """Gives lines the rate agreed on the Special Sale screen, in place of any other discount.
+    The rate must not be below purchase cost (nor the max % limit) or above MRP."""
+    for line in lines:
+        rate = items[line.index].unit_price
+        if rate is None or rate == line.unit_price:
+            continue
+        name = line.product.product_name
+        lowest, highest = rate_limits(line, max_percent)
+        if lowest is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{name} has no purchase cost recorded, so its rate cannot be changed")
+        if rate < lowest:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Rate ₹{rate:.2f} for {name} is below the lowest allowed rate ₹{lowest:.2f}")
+        if rate > highest:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Rate ₹{rate:.2f} for {name} is above the MRP ₹{highest:.2f}")
+        if rate > line.unit_price:
+            line.unit_price = rate
+            line.gross = (rate * line.quantity).quantize(CENTS)
+            line.discount = LineDiscount(Decimal("0"), Decimal("0"))
+            continue
+        amount = line.gross - (rate * line.quantity).quantize(CENTS)
+        percent = (amount * 100 / line.gross).quantize(CENTS) if line.gross else Decimal("0")
+        line.discount = LineDiscount(percent, amount, SOURCE_SPECIAL)
+
+
+def check_sale_type(sale_data: SaleCreate, user: User) -> None:
+    """Changed rates and a balance left unpaid belong to the Special Sale screen, for users the
+    admin allows; a balance needs the customer's mobile number and name"""
+    modes = [p.mode for p in sale_data.payments] if sale_data.payments is not None \
+        else [sale_data.payment_mode]
+    on_credit = CREDIT_MODE in modes
+    if sale_data.sale_type != "special":
+        if any(i.unit_price is not None for i in sale_data.items):
+            raise HTTPException(status_code=400,
+                                detail="Rates can be changed only on the Special Sale screen")
+        if on_credit:
+            raise HTTPException(status_code=400,
+                                detail="A balance can be left only on the Special Sale screen")
+        return
+    if not has_special_sale_access(user):
+        raise HTTPException(status_code=403, detail="You do not have access to Special Sale")
+    if sale_data.coupon_code:
+        raise HTTPException(status_code=400, detail="Coupons cannot be used on a Special Sale")
+    if on_credit and not (sale_data.customer_phone and sale_data.customer_name):
+        raise HTTPException(status_code=400,
+                            detail="Customer mobile number and name are required to leave a balance")
+
+
 def resolve_payments(sale_data: SaleCreate, total: Decimal):
     """Payment rows (mode, amount, reference), the sale's payment_mode, cash tendered and change"""
     total = Decimal(total).quantize(Decimal("0.01"))
@@ -253,6 +345,78 @@ def check_sale_coupon(
         )
     finally:
         db.rollback()
+
+
+@router.post("/special/price-check", response_model=SpecialPriceCheckResponse)
+def check_special_prices(
+    data: SpecialPriceCheckRequest,
+    db: Session = Depends(get_db),
+    context: TenantContext = Depends(get_tenant_context),
+    current_user: User = Depends(get_special_sale_user)
+):
+    """
+    Lowest and highest rate allowed per Special Sale cart line; nothing is saved.
+    Purchase cost is never returned.
+    """
+    try:
+        max_percent = special_max_percent(db, context.tenant_id)
+        lines = price_lines(db, context.tenant_id, data.items)
+        limits = []
+        for index, item in enumerate(data.items):
+            item_lines = [l for l in lines if l.index == index]
+            ranges = [rate_limits(l, max_percent) for l in item_lines]
+            lows = [low for low, _ in ranges]
+            lowest = None if any(low is None for low in lows) else max(lows)
+            highest = min(high for _, high in ranges)
+            mrps = [Decimal(l.mrp) for l in item_lines if l.mrp]
+            limits.append(SpecialPriceLimit(
+                index=index, product_id=item.product_id,
+                selling_price=item_lines[0].unit_price, mrp=min(mrps) if mrps else None,
+                min_rate=lowest, max_rate=highest,
+                can_change=lowest is not None and lowest <= highest))
+        return SpecialPriceCheckResponse(items=limits, max_discount_percent=max_percent)
+    finally:
+        db.rollback()
+
+
+@router.get("/special-rates", response_model=SpecialRateReport)
+def list_special_rates(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    from_date: Optional[date] = None,
+    to_date: Optional[date] = None,
+    db: Session = Depends(get_db),
+    context: TenantContext = Depends(get_tenant_context),
+    current_user: User = Depends(get_current_supervisor_user)
+):
+    """
+    Sale lines sold at a changed rate on the Special Sale screen, newest first (supervisors, admins)
+    """
+    query = db.query(SaleItem, Sale, User.full_name).join(Sale, Sale.id == SaleItem.sale_id) \
+        .outerjoin(User, User.id == Sale.created_by).filter(
+            Sale.tenant_id == context.tenant_id, SaleItem.discount_source == SOURCE_SPECIAL)
+    if from_date:
+        query = query.filter(func.date(Sale.sale_date + IST_OFFSET) >= from_date)
+    if to_date:
+        query = query.filter(func.date(Sale.sale_date + IST_OFFSET) <= to_date)
+    total = query.count()
+    total_discount = query.filter(Sale.status != "cancelled").with_entities(
+        func.coalesce(func.sum(SaleItem.discount_amount), 0)).scalar()
+    rows = query.order_by(Sale.sale_date.desc(), SaleItem.id) \
+        .offset((page - 1) * page_size).limit(page_size).all()
+    items = [
+        SpecialRateRow(
+            sale_id=sale.id, sale_no=sale.sale_no, sale_date=sale.sale_date,
+            customer_name=sale.customer_name, customer_phone=sale.customer_phone,
+            product_name=item.product_name, quantity=item.quantity, unit_type=item.unit_type,
+            selling_price=item.unit_price,
+            rate_charged=(item.unit_price - (item.discount_amount or 0) / item.quantity).quantize(CENTS),
+            discount_amount=item.discount_amount or 0, line_total=item.line_total,
+            status=sale.status, created_by_name=user_name)
+        for item, sale, user_name in rows
+    ]
+    return SpecialRateReport(items=items, total=total, page=page, page_size=page_size,
+                             total_discount=Decimal(total_discount or 0))
 
 
 @router.get("", response_model=SaleListResponse)
@@ -330,11 +494,14 @@ def create_sale(
     if not sale_data.items:
         raise HTTPException(status_code=400, detail="Sale must have at least one item")
 
+    check_sale_type(sale_data, current_user)
     shift = shift_for_cash(db, context.tenant_id)
     if sale_data.customer_gstin and not sale_data.customer_name:
         raise HTTPException(status_code=400, detail="Customer name is required for a B2B (GSTIN) invoice")
 
     lines = price_lines(db, context.tenant_id, sale_data.items)
+    if sale_data.sale_type == "special":
+        apply_special_rates(lines, sale_data.items, special_max_percent(db, context.tenant_id))
     coupon = None
     coupon_result = None
     if sale_data.coupon_code:
@@ -354,6 +521,7 @@ def create_sale(
     response = to_sale_response(sale)
     if customer:
         response.points_balance = customer.points_balance
+        response.customer_balance = customer.credit_balance
     return response
 
 
@@ -406,6 +574,7 @@ def record_sale(db: Session, request: Request, context: TenantContext, sale_data
         coupon_discount=coupon_result.discount if coupon_result else Decimal("0"),
         remarks=sale_data.remarks,
         shift_id=shift.id if shift else None,
+        sale_type=sale_data.sale_type,
         created_by=context.user_id
     )
     db.add(sale)
@@ -507,6 +676,7 @@ def record_sale(db: Session, request: Request, context: TenantContext, sale_data
     # Loyalty: redeem the 'points' payment, earn on the rest of the bill
     loyalty = get_loyalty_settings(db, context.tenant_id)
     points_amount = sum((amount for mode, amount, _ in rows if mode == POINTS_MODE), Decimal("0"))
+    credit_amount = sum((amount for mode, amount, _ in rows if mode == CREDIT_MODE), Decimal("0"))
     if customer and loyalty.enabled:
         customer = lock_customer(db, context.tenant_id, customer.id)
         expire_if_due(db, customer, loyalty, context.user_id)
@@ -515,12 +685,20 @@ def record_sale(db: Session, request: Request, context: TenantContext, sale_data
                                                     customer, loyalty)
             post_points(db, customer, LoyaltyTransaction.TYPE_REDEEM, -sale.points_redeemed,
                         context.user_id, sale_id=sale.id, touch=True)
-        sale.points_earned = points_to_earn(sale.total_amount - points_amount, loyalty)
+        # Points are earned on what is paid now, not on the balance left unpaid
+        sale.points_earned = points_to_earn(sale.total_amount - points_amount - credit_amount,
+                                            loyalty)
         post_points(db, customer, LoyaltyTransaction.TYPE_EARN, sale.points_earned,
                     context.user_id, sale_id=sale.id, touch=bool(sale.points_earned))
         db.flush()
     elif points_amount:
         points_to_redeem(points_amount, sale.total_amount, customer, loyalty)
+
+    # The unpaid part goes on the customer's balance (after loyalty, which reloads the customer)
+    if credit_amount:
+        customer = credit_ledger.lock_customer(db, context.tenant_id, customer.id)
+        credit_ledger.give_credit(db, customer, sale, credit_amount, context.user_id)
+        db.flush()
 
     # Create tax invoice
     invoice = create_invoice_for_sale(db, sale, context.tenant_id)

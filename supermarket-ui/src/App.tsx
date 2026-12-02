@@ -37,6 +37,7 @@ import Offers from './pages/Offers';
 import Coupons from './pages/Coupons';
 import Shifts from './pages/Shifts';
 import OnlineOrders from './pages/OnlineOrders';
+import Dues from './pages/Dues';
 
 function App() {
   return (
@@ -70,7 +71,9 @@ function App() {
               }>
                 <Route index element={<Navigate to="/dashboard" replace />} />
                 <Route path="dashboard" element={<Dashboard />} />
-                <Route path="billing" element={<Billing />} />
+                <Route path="billing" element={<Billing key="billing" />} />
+                <Route path="special-sale" element={<ProtectedRoute requireSpecialSale><Billing key="special" special /></ProtectedRoute>} />
+                <Route path="dues" element={<ProtectedRoute requireSupervisor><Dues /></ProtectedRoute>} />
                 <Route path="products" element={<ProtectedRoute requireSupervisor><Products /></ProtectedRoute>} />
                 <Route path="categories" element={<ProtectedRoute requireAdmin><Categories /></ProtectedRoute>} />
                 <Route path="locations" element={<ProtectedRoute requireSupervisor><Locations /></ProtectedRoute>} />

@@ -44,6 +44,11 @@ class Sale(Base, TimestampMixin):
     # Loyalty points earned and redeemed on the bill (redeemed value is the 'points' payment)
     points_earned = Column(Integer, default=0, nullable=False, server_default='0')
     points_redeemed = Column(Integer, default=0, nullable=False, server_default='0')
+    # 'regular' (Billing) or 'special' (Special Sale screen: negotiated rates, balance allowed)
+    sale_type = Column(String(20), default='regular', nullable=False, server_default='regular')
+    # Part of the bill put on the customer's balance at checkout, and how much is still owed
+    credit_amount = Column(Numeric(12, 2), default=0, nullable=False, server_default='0')
+    amount_due = Column(Numeric(12, 2), default=0, nullable=False, server_default='0')
     remarks = Column(Text)
     status = Column(String(20), default='completed')
     created_by = Column(Integer, ForeignKey('users.id'))
@@ -98,8 +103,9 @@ class SaleItem(Base):
     igst_amount = Column(Numeric(10, 2), default=0)
     discount_percent = Column(Numeric(5, 2), default=0)
     discount_amount = Column(Numeric(10, 2), default=0)
-    # 'manual' (older bills), 'clearance' (near-expiry / markdown), 'offer', 'coupon' or
-    # 'online' (kept to the online order price); None without a discount
+    # 'manual' (older bills), 'clearance' (near-expiry / markdown), 'offer', 'coupon',
+    # 'online' (kept to the online order price) or 'special' (rate changed on the Special Sale
+    # screen; unit_price stays the selling price); None without a discount
     discount_source = Column(String(20))
     offer_id = Column(Integer, ForeignKey('offers.id', ondelete='SET NULL'))
     offer_name = Column(String(100))

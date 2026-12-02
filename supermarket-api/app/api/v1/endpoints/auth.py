@@ -13,7 +13,7 @@ from app.models.audit_log import AuditLog
 from app.models.user import User
 from app.models.tenant import Tenant
 from app.schemas.auth import Token, LoginRequest
-from app.api.deps import get_current_user, get_store_tenant_id, limit_by_ip
+from app.api.deps import get_current_user, get_store_tenant_id, limit_by_ip, has_special_sale_access
 
 router = APIRouter()
 
@@ -39,7 +39,8 @@ def _issue_token(user: User, tenant: Tenant) -> Token:
         username=user.username,
         role=user.role.role_name,
         tenant_id=user.tenant_id,
-        tenant_name=tenant.tenant_name
+        tenant_name=tenant.tenant_name,
+        can_special_sale=has_special_sale_access(user)
     )
 
 
@@ -136,6 +137,7 @@ def get_current_user_info(
         "role": current_user.role.role_name,
         "tenant_id": current_user.tenant_id,
         "tenant_name": tenant.tenant_name if tenant else None,
+        "can_special_sale": has_special_sale_access(current_user),
         "last_login": current_user.last_login
     }
 

@@ -25,6 +25,8 @@ interface BillingSettings {
   invoice_prefix: string; invoice_footer: string;
   shift_required: boolean; shift_variance_limit: number;
   card_payments_enabled: boolean;
+  // Most a Special Sale rate may be below the selling price (%); null = no limit
+  special_sale_max_discount_percent: number | null;
 }
 // Store payment accounts (admins only); secrets are never sent back, only whether they are saved
 interface PaymentSettings {
@@ -57,6 +59,7 @@ const Settings: React.FC = () => {
     currency_symbol: '₹', tax_inclusive_pricing: true, default_tax_percent: 0,
     invoice_prefix: 'INV', invoice_footer: 'Thank you for shopping!',
     shift_required: false, shift_variance_limit: 100, card_payments_enabled: false,
+    special_sale_max_discount_percent: null,
   });
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(EMPTY_PAYMENT);
   // New secret typed by the admin ('' = keep the saved one), or marked for removal
@@ -103,6 +106,8 @@ const Settings: React.FC = () => {
         if (store.data) setStoreSettings((prev) => ({ ...prev, ...store.data }));
         if (billing.data) setBillingSettings((prev) => ({
           ...prev, ...billing.data, shift_variance_limit: Number(billing.data.shift_variance_limit ?? 100),
+          special_sale_max_discount_percent: billing.data.special_sale_max_discount_percent != null
+            ? Number(billing.data.special_sale_max_discount_percent) : null,
         }));
         if (loyalty.data) setLoyaltySettings({ ...loyalty.data, point_value: Number(loyalty.data.point_value) });
       } catch (error) { console.error('Failed to load settings'); }
@@ -303,6 +308,17 @@ const Settings: React.FC = () => {
                   control={<Switch checked={billingSettings.card_payments_enabled}
                     onChange={(e) => setBillingSettings({ ...billingSettings, card_payments_enabled: e.target.checked })} />}
                   label="Accept card payments (turn on when the store has a card machine)" />
+              </Grid>
+              <Grid size={{ xs: 12, md: 6 }}>
+                <TextField fullWidth label="Special Sale: most below selling price (%)" type="number"
+                  value={billingSettings.special_sale_max_discount_percent ?? ''}
+                  helperText="Empty = no limit. A rate can never go below purchase cost either way."
+                  inputProps={{ min: 0, max: 99.99, step: '0.5' }}
+                  onChange={(e) => setBillingSettings({
+                    ...billingSettings,
+                    special_sale_max_discount_percent: e.target.value === '' || Number(e.target.value) <= 0
+                      ? null : Math.min(99.99, Number(e.target.value)),
+                  })} />
               </Grid>
               <Grid size={12} sx={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <Button variant="contained" startIcon={<Save />} onClick={saveBillingSettings} disabled={loading}>

@@ -45,6 +45,8 @@ DEFAULT_SETTINGS = {
     "shift_required": {"value": "false", "category": "billing", "description": "Billing needs an open cash drawer shift"},
     "shift_variance_limit": {"value": "100", "category": "billing", "description": "Shift closing difference needing approval (Rs)"},
     "card_payments_enabled": {"value": "false", "category": "billing", "description": "Card offered as a payment mode at billing"},
+    "special_sale_max_discount_percent": {"value": "", "category": "billing",
+                                          "description": "Most a Special Sale rate may be below the selling price (%; empty = no limit)"},
     "loyalty_enabled": {"value": "false", "category": "loyalty", "description": "Loyalty points enabled"},
     "loyalty_earn_points_per_100": {"value": "1", "category": "loyalty", "description": "Points earned per Rs 100 paid"},
     "loyalty_point_value": {"value": "1", "category": "loyalty", "description": "Rs value of one point"},
@@ -86,7 +88,8 @@ def list_settings(
 
 STORE_KEYS = ["store_name", "store_address", "store_phone", "store_email", "gstin", "store_state", "fssai_license"]
 BILLING_KEYS = ["currency_symbol", "tax_inclusive_pricing", "default_tax_percent", "invoice_prefix", "invoice_footer",
-                "shift_required", "shift_variance_limit", "card_payments_enabled"]
+                "shift_required", "shift_variance_limit", "card_payments_enabled",
+                "special_sale_max_discount_percent"]
 
 
 def get_settings_dict(db: Session, tenant_id: int, keys: List[str]) -> dict:
@@ -172,6 +175,14 @@ def update_store_settings(
     return build_store_settings(db, context.tenant_id)
 
 
+def _optional_percent(value: Optional[str]) -> Optional[Decimal]:
+    try:
+        percent = Decimal(value) if value else None
+    except ArithmeticError:
+        return None
+    return percent if percent is not None and 0 < percent < 100 else None
+
+
 @router.get("/billing", response_model=BillingSettings)
 def get_billing_settings(
     db: Session = Depends(get_db),
@@ -191,6 +202,8 @@ def get_billing_settings(
         shift_required=(settings_dict.get("shift_required") or "false").lower() == "true",
         shift_variance_limit=settings_dict.get("shift_variance_limit") or "100",
         card_payments_enabled=(settings_dict.get("card_payments_enabled") or "false").lower() == "true",
+        special_sale_max_discount_percent=_optional_percent(
+            settings_dict.get("special_sale_max_discount_percent")),
         upi_configured=bool(getattr(_payment_row(db, context.tenant_id), "upi_id", ""))
     )
 
@@ -215,7 +228,10 @@ def update_billing_settings(
         "invoice_footer": billing_settings.invoice_footer,
         "shift_required": str(billing_settings.shift_required).lower(),
         "shift_variance_limit": str(billing_settings.shift_variance_limit),
-        "card_payments_enabled": str(billing_settings.card_payments_enabled).lower()
+        "card_payments_enabled": str(billing_settings.card_payments_enabled).lower(),
+        "special_sale_max_discount_percent": (
+            str(billing_settings.special_sale_max_discount_percent)
+            if billing_settings.special_sale_max_discount_percent is not None else "")
     }
     upsert_settings(db, context.tenant_id, new_value)
     record_audit(db, request, context.tenant_id, context.user_id, AuditLog.ACTION_UPDATE,

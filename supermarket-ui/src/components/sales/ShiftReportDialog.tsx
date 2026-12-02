@@ -47,6 +47,9 @@ const ShiftReportDialog: React.FC<Props> = ({ report, onClose }) => {
         <Line label="Cash of voided bills" value={`− ${money(c.cash_voids)}`} />
         <Line label="Cash in" value={`+ ${money(c.cash_in)}`} />
         <Line label="Cash out" value={`− ${money(c.cash_out)}`} />
+        {Number(c.dues_cash || 0) > 0 && (
+          <Line label="Customer dues collected in cash" value={`+ ${money(c.dues_cash)}`} />
+        )}
         <Divider sx={{ my: 1 }} />
         <Line label="Expected cash" value={money(c.expected_cash)} bold />
         {report.counted_cash != null && (
@@ -68,6 +71,11 @@ const ShiftReportDialog: React.FC<Props> = ({ report, onClose }) => {
         )}
         {report.close_note && <Typography variant="body2" sx={{ mt: 1 }}>Note: {report.close_note}</Typography>}
 
+        {!!report.dues_collected?.length && (
+          <Typography variant="body2" sx={{ mt: 2 }}>
+            Dues collected: {report.dues_collected.map((d) => `${d.mode.toUpperCase()} ${money(d.amount)} (${d.payments})`).join(' · ')}
+          </Typography>
+        )}
         {report.modes.length > 0 && (
           <Table size="small" sx={{ mt: 2 }}>
             <TableHead>

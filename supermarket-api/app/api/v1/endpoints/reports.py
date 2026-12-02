@@ -30,6 +30,8 @@ BILLED_STATUSES = ("completed", "refunded")
 PAYMENT_MODES = ("cash", "card", "upi", "points")
 MONEY_MODES = ("cash", "card", "upi")
 POINTS_MODE = "points"
+# Unpaid part of a Special Sale bill, owed by the customer (not money collected)
+CREDIT_MODE = "credit"
 
 
 def ist_day_start_utc(day: date) -> datetime:
@@ -672,7 +674,9 @@ def get_payment_modes(
         func.count(SaleReturn.id),
         func.coalesce(func.sum(SaleReturn.total_amount), 0),
         func.coalesce(func.sum(SaleReturn.points_refund_amount), 0),
-        func.coalesce(func.sum(case((SaleReturn.points_refund_amount > 0, 1), else_=0)), 0)
+        func.coalesce(func.sum(case((SaleReturn.points_refund_amount > 0, 1), else_=0)), 0),
+        func.coalesce(func.sum(SaleReturn.credit_adjusted), 0),
+        func.coalesce(func.sum(case((SaleReturn.credit_adjusted > 0, 1), else_=0)), 0)
     ).filter(
         SaleReturn.tenant_id == context.tenant_id,
         SaleReturn.return_date >= start,
@@ -703,15 +707,19 @@ def get_payment_modes(
 
     for day, mode, count, amount in collected_rows:
         collect(day, mode or "other", count, Decimal(amount or 0))
-    for day, mode, count, total, points, points_count in return_rows:
-        total, points = Decimal(total or 0), Decimal(points or 0)
+    for day, mode, count, total, points, points_count, credit, credit_count in return_rows:
+        total, points, credit = Decimal(total or 0), Decimal(points or 0), Decimal(credit or 0)
         mode = mode or "other"
         if mode == POINTS_MODE:
             refund(day, POINTS_MODE, count, total)
             continue
         if points:
             refund(day, POINTS_MODE, points_count, points)
-        refund(day, mode, count, total - points)
+        # Taken off a bill's unpaid balance, not refunded in money
+        if credit:
+            refund(day, CREDIT_MODE, credit_count, credit)
+        if mode != CREDIT_MODE:
+            refund(day, mode, count, total - points - credit)
 
     order = list(PAYMENT_MODES) + sorted(m for m in modes if m not in PAYMENT_MODES)
     mode_rows = [

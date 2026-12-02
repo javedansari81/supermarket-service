@@ -125,6 +125,7 @@ def create_user(
         full_name=user_data.full_name,
         contact_no=user_data.contact_no,
         role_id=user_data.role_id,
+        can_special_sale=user_data.can_special_sale,
         created_by=context.user_id
     )
 
@@ -159,6 +160,8 @@ def update_user(
         raise HTTPException(status_code=404, detail="User not found")
 
     update_data = user_data.model_dump(exclude_unset=True)
+    if update_data.get("can_special_sale", False) is None:
+        update_data.pop("can_special_sale")
 
     if "role_id" in update_data and update_data["role_id"] != user.role_id:
         if not db.query(Role).filter(Role.id == update_data["role_id"]).first():

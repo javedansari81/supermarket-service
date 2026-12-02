@@ -53,6 +53,7 @@ import {
   CreditCard,
   QrCode2,
   Keyboard,
+  AccountBalanceWallet,
 } from '@mui/icons-material';
 import api from '../services/api';
 import PageHeader from '../components/layout/PageHeader';
@@ -61,6 +62,7 @@ import toast from 'react-hot-toast';
 import { ConfirmOptions, useConfirm } from '../components/common/ConfirmDialog';
 import { printReceipt } from '../services/receipt';
 import ShiftControl from '../components/sales/ShiftControl';
+import ReceivePaymentDialog from '../components/sales/ReceivePaymentDialog';
 import { stateNameFromCode } from '../config/gst';
 import { Customer, LoyaltySettings } from '../types';
 
@@ -87,6 +89,12 @@ interface CartItem {
   offer_value?: number;
   // Rupees off from the bill's coupon (preview from the server); 0 where the line's own discount is higher
   coupon_amount?: number;
+  // Special Sale: rate agreed with the customer (replaces any other discount) and the allowed
+  // range from the server (purchase cost is never sent; min_rate null = rate cannot change)
+  rate?: number;
+  rate_input?: string;
+  min_rate?: number | null;
+  max_rate?: number;
   tax_amount: number;
   line_total: number;
   stock_quantity: number;
@@ -151,12 +159,14 @@ interface BillingBatch {
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
-type PayMode = 'cash' | 'card' | 'upi' | 'points';
+type PayMode = 'cash' | 'card' | 'upi' | 'points' | 'credit';
 const PAY_MODES: { mode: PayMode; label: string }[] = [
   { mode: 'cash', label: 'Cash' }, { mode: 'card', label: 'Card' }, { mode: 'upi', label: 'UPI' },
 ];
 const POINTS_MODE: { mode: PayMode; label: string } = { mode: 'points', label: 'Points' };
-const EMPTY_BY_MODE: Record<PayMode, string> = { cash: '', card: '', upi: '', points: '' };
+// Special Sale only: the unpaid part goes on the customer's balance
+const CREDIT_MODE: { mode: PayMode; label: string } = { mode: 'credit', label: 'Balance (pay later)' };
+const EMPTY_BY_MODE: Record<PayMode, string> = { cash: '', card: '', upi: '', points: '', credit: '' };
 const toAmount = (s: string) => round2(Number(s) || 0);
 
 const QUICK_WEIGHTS: Record<string, number[]> = {
@@ -209,12 +219,16 @@ const clearanceOf = (product: SearchProduct): number => {
   return batch?.clearance_percent ?? 0;
 };
 
-type DiscountSource = 'clearance' | 'offer' | 'coupon';
+type DiscountSource = 'clearance' | 'offer' | 'coupon' | 'special';
 
-// Rupees off a line: the near-expiry %, offer or coupon saving the most (the server decides at checkout)
+// Rupees off a line: the near-expiry %, offer or coupon saving the most (the server decides at checkout);
+// on a Special Sale a changed rate replaces all of them
 const lineDiscount = (item: CartItem): { amount: number; source?: DiscountSource } => {
-  if (item.coupon_amount && item.coupon_amount > 0) return { amount: item.coupon_amount, source: 'coupon' };
   const gross = round2(item.unit_price * item.quantity);
+  if (item.rate != null) {
+    return { amount: Math.max(0, round2(gross - round2(item.rate * item.quantity))), source: 'special' };
+  }
+  if (item.coupon_amount && item.coupon_amount > 0) return { amount: item.coupon_amount, source: 'coupon' };
   let best: { amount: number; source?: DiscountSource } = { amount: 0 };
   if (!item.skip_clearance && item.clearance_percent > 0) {
     best = { amount: round2(gross * item.clearance_percent / 100), source: 'clearance' };
@@ -244,7 +258,17 @@ const primaryTint = (t: Theme) => (t.vars
   : alpha(t.palette.primary.main, 0.08));
 
 const PAY_ICONS: Record<PayMode, React.ReactNode> = {
-  cash: <Payments />, card: <CreditCard />, upi: <QrCode2 />, points: null,
+  cash: <Payments />, card: <CreditCard />, upi: <QrCode2 />, points: null, credit: <AccountBalanceWallet />,
+};
+
+// A Special Sale rate the server would refuse; '' when it is fine
+const rateError = (item: CartItem): string => {
+  if (item.rate == null) return '';
+  if (item.min_rate === null) return 'Rate cannot change (no purchase cost recorded)';
+  if (!(item.rate > 0)) return 'Enter a rate';
+  if (item.min_rate != null && item.rate < item.min_rate) return `Lowest allowed ₹${item.min_rate.toFixed(2)}`;
+  if (item.max_rate != null && item.rate > item.max_rate) return `Highest allowed ₹${item.max_rate.toFixed(2)}`;
+  return '';
 };
 
 // QR code for the UPI amount, paid to the store's UPI ID (Settings > Payments)
@@ -298,7 +322,13 @@ const SummaryRow: React.FC<{ label: string; value: string; color?: string; small
   </Box>
 );
 
-const Billing: React.FC = () => {
+interface BillingProps {
+  // Special Sale screen: rates can be changed (never below purchase cost) and part of the bill
+  // can be left on the customer's balance; no coupons or held bills
+  special?: boolean;
+}
+
+const Billing: React.FC<BillingProps> = ({ special = false }) => {
   const askConfirm = useConfirm();
   // Function-key shortcuts stay off while a confirmation is on screen
   const confirming = useRef(false);
@@ -360,6 +390,7 @@ const Billing: React.FC = () => {
   const [upiConfigured, setUpiConfigured] = useState(false);
   const [upiQr, setUpiQr] = useState<UpiQr | null>(null);
   const [upiQrError, setUpiQrError] = useState('');
+  const [receiveOpen, setReceiveOpen] = useState(false);
 
   const loadHeldBills = () =>
     api.get(API_ENDPOINTS.HELD_BILLS)
@@ -581,7 +612,7 @@ const Billing: React.FC = () => {
 
   const calculateLine = (item: CartItem): CartItem => {
     const gross = round2(item.unit_price * item.quantity);
-    const net = gross - lineDiscount(item).amount;
+    const net = item.rate != null ? round2(item.rate * item.quantity) : gross - lineDiscount(item).amount;
     const tax = taxInclusive
       ? round2(net * item.tax_percent / (100 + item.tax_percent))
       : round2(net * item.tax_percent / 100);
@@ -636,6 +667,61 @@ const Billing: React.FC = () => {
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [couponCode, couponCartKey, couponPhone]);
+
+  // Special Sale: allowed rate range per line, re-checked whenever the lines change.
+  // The server sends the lowest and highest rate only, never the purchase cost.
+  const [limitsLoading, setLimitsLoading] = useState(false);
+  const limitsSeq = useRef(0);
+  const limitsKey = cartItems.map(i => `${i.product_id}:${i.batch_id ?? ''}:${i.quantity}`).join('|');
+  useEffect(() => {
+    if (!special || cartItems.length === 0) return;
+    const seq = ++limitsSeq.current;
+    setLimitsLoading(true);
+    const items = cartItems.map(i => ({ product_id: i.product_id, batch_id: i.batch_id, quantity: i.quantity }));
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.post(API_ENDPOINTS.SPECIAL_PRICE_CHECK, { items });
+        if (seq !== limitsSeq.current) return;
+        const limits: Record<number, any> = {};
+        res.data.items.forEach((l: any) => { limits[l.index] = l; });
+        setCartItems(current => current.map((i, idx) => {
+          const l = limits[idx];
+          if (!l) return i;
+          return calculateLine({
+            ...i,
+            min_rate: l.can_change && l.min_rate != null ? Number(l.min_rate) : null,
+            max_rate: Number(l.max_rate),
+          });
+        }));
+      } catch {
+        // Stock or product errors show again at checkout
+      } finally {
+        if (seq === limitsSeq.current) setLimitsLoading(false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [special, limitsKey]);
+
+  // The typed text is kept so the field can be cleared while typing; an empty or unchanged rate
+  // means the normal selling price
+  const setRate = (index: number, value: string) => {
+    const updated = [...cartItems];
+    const item = updated[index];
+    const typed = value.trim() === '' ? undefined : round2(Number(value));
+    updated[index] = calculateLine({
+      ...item, rate_input: value, rate: typed != null && typed !== item.unit_price ? typed : undefined,
+    });
+    setCartItems(updated);
+  };
+
+  const finishRate = (index: number) => {
+    const item = cartItems[index];
+    if (item.rate_input === undefined) return;
+    const updated = [...cartItems];
+    updated[index] = { ...item, rate_input: undefined };
+    setCartItems(updated);
+  };
 
   const applyCoupon = () => {
     const code = couponInput.trim().toUpperCase();
@@ -759,8 +845,9 @@ const Billing: React.FC = () => {
   const pointValue = loyalty ? Number(loyalty.point_value) : 0;
   const pointsBalance = knownCustomer?.points_balance || 0;
   const pointsAvailable = !!loyalty?.enabled && pointValue > 0 && pointsBalance >= loyalty.min_redeem_points;
-  const payModes = cardEnabled ? PAY_MODES : PAY_MODES.filter(({ mode }) => mode !== 'card');
-  const splitModes = pointsAvailable ? [...payModes, POINTS_MODE] : payModes;
+  const moneyModes = cardEnabled ? PAY_MODES : PAY_MODES.filter(({ mode }) => mode !== 'card');
+  const payModes = special ? [...moneyModes, CREDIT_MODE] : moneyModes;
+  const splitModes = pointsAvailable ? [...moneyModes, POINTS_MODE, ...(special ? [CREDIT_MODE] : [])] : payModes;
   const pointsCap = loyalty ? round2(getGrandTotal() * Number(loyalty.max_redeem_percent) / 100) : 0;
   const maxPointsAmount = pointsAvailable
     ? round2(Math.min(Math.floor(pointsCap / pointValue + 1e-9), pointsBalance) * pointValue) : 0;
@@ -782,6 +869,17 @@ const Billing: React.FC = () => {
     : Math.round(pointsUsed) < loyalty.min_redeem_points ? `At least ${loyalty.min_redeem_points} points must be redeemed`
     : pointsPaid > maxPointsAmount ? `Points can pay at most ₹${maxPointsAmount.toFixed(2)} of this bill`
     : '';
+  // Special Sale: the part left as balance, and what the customer will owe in all
+  const creditDue = round2(paymentRows.filter((p) => p.mode === 'credit').reduce((s, p) => s + p.amount, 0));
+  const existingDue = Number(knownCustomer?.credit_balance || 0);
+  const creditLimit = knownCustomer?.credit_limit != null ? Number(knownCustomer.credit_limit) : null;
+  const creditError = creditDue <= 0 ? ''
+    : !MOBILE_REGEX.test(customerPhone) || !customerName.trim()
+      ? 'Customer mobile number and name are required to leave a balance'
+    : creditLimit != null && round2(existingDue + creditDue) > creditLimit
+      ? `Credit limit ₹${creditLimit.toFixed(2)}: customer already owes ₹${existingDue.toFixed(2)}`
+    : '';
+  const ratesError = special ? (cartItems.map(rateError).find(Boolean) || '') : '';
   const paymentError = splitPayment && paymentRows.length === 0 ? 'Enter the amount paid by each mode'
     : pointsError
     || (splitPayment && splitRemaining > 0 ? `₹${splitRemaining.toFixed(2)} still to be paid`
@@ -976,6 +1074,10 @@ const Billing: React.FC = () => {
       toast.error(paymentError);
       return;
     }
+    if (ratesError || creditError) {
+      toast.error(ratesError || creditError);
+      return;
+    }
     const withReference = paymentRows.some((p) => p.mode !== 'cash' && paymentRefs[p.mode].trim());
     setLoading(true);
     try {
@@ -985,7 +1087,9 @@ const Billing: React.FC = () => {
           batch_id: item.batch_id,
           quantity: item.quantity,
           skip_clearance: item.skip_clearance || undefined,
+          unit_price: special && item.rate != null ? item.rate : undefined,
         })),
+        sale_type: special ? 'special' : undefined,
         payment_mode: paymentMode,
         payments: splitPayment || withReference
           ? paymentRows.map((p) => ({ ...p, reference: paymentRefs[p.mode].trim() || undefined }))
@@ -1003,7 +1107,10 @@ const Billing: React.FC = () => {
       const { points_earned: earned, points_redeemed: redeemed, points_balance: balance } = response.data;
       const pointsNote = earned || redeemed
         ? ` · Points${earned ? ` +${earned}` : ''}${redeemed ? ` −${redeemed}` : ''}, balance ${balance ?? 0}` : '';
-      toast.success(`Sale completed! Invoice: ${response.data.invoice_no || response.data.sale_no}${pointsNote}`);
+      const dueNote = Number(response.data.credit_amount) > 0
+        ? ` · ₹${Number(response.data.credit_amount).toFixed(2)} left as balance; customer owes ₹${Number(response.data.customer_balance ?? 0).toFixed(2)}`
+        : '';
+      toast.success(`Sale completed! Invoice: ${response.data.invoice_no || response.data.sale_no}${pointsNote}${dueNote}`);
 
       const wasHeld = !!heldBillId;
       resetBill();
@@ -1046,7 +1153,8 @@ const Billing: React.FC = () => {
     }
   };
 
-  const completeDisabled = loading || !!paymentError || (!!couponCode && (couponChecking || !coupon));
+  const completeDisabled = loading || !!paymentError || !!ratesError || !!creditError
+    || (special && limitsLoading) || (!!couponCode && (couponChecking || !coupon));
   const cashSuggestions = cashDue > 0
     ? Array.from(new Set([cashDue, ...[10, 50, 100, 500, 2000].map((step) => Math.ceil(cashDue / step) * step)])).slice(0, 5)
     : [];
@@ -1062,11 +1170,13 @@ const Billing: React.FC = () => {
       }
       return;
     }
-    if (heldOpen || batchPick || weighProduct || shiftDialogOpen || confirming.current) return;
+    if (heldOpen || batchPick || weighProduct || shiftDialogOpen || receiveOpen || confirming.current) return;
     const actions: Record<string, () => void> = {
       F2: () => { searchRef.current?.focus(); searchRef.current?.select(); },
-      F4: () => { if (!holding) holdBill(); },
-      F7: openHeldBills,
+      ...(special ? {} : {
+        F4: () => { if (!holding) holdBill(); },
+        F7: openHeldBills,
+      }),
       F8: clearBill,
       F9: handleCheckout,
     };
@@ -1089,15 +1199,22 @@ const Billing: React.FC = () => {
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: { md: 'calc(100vh - 112px)' }, minHeight: { md: 520 } }}>
       <PageHeader
-        title="Billing / POS"
+        title={special ? 'Special Sale' : 'Billing / POS'}
+        subtitle={special
+          ? 'Bulk and negotiated orders: change rates (never below purchase cost) and leave part as balance'
+          : undefined}
         actions={
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <ShiftControl onChange={(shift, required) => setShiftMissing(required && !shift)}
               onDialogOpenChange={setShiftDialogOpen} />
+            <Button size="small" variant="outlined" startIcon={<AccountBalanceWallet />}
+              onClick={() => setReceiveOpen(true)}>
+              Receive Due
+            </Button>
             <Tooltip
               title={
                 <Box sx={{ py: 0.5 }}>
-                  {SHORTCUTS.map((s) => (
+                  {SHORTCUTS.filter((s) => !special || !['F4', 'F7'].includes(s.key)).map((s) => (
                     <Box key={s.key} sx={{ display: 'flex', justifyContent: 'space-between', gap: 3 }}>
                       <span>{s.label}</span>
                       <b>{s.key}</b>
@@ -1208,7 +1325,7 @@ const Billing: React.FC = () => {
                 <TableRow sx={{ '& th': { bgcolor: 'background.subtle' } }}>
                   <TableCell sx={{ width: 40 }}>#</TableCell>
                   <TableCell>Product</TableCell>
-                  <TableCell align="center">Price</TableCell>
+                  <TableCell align="center">{special ? 'Rate' : 'Price'}</TableCell>
                   <TableCell align="center">Qty</TableCell>
                   <TableCell align="right">Total</TableCell>
                   <TableCell align="center" sx={{ width: 64 }} />
@@ -1236,7 +1353,13 @@ const Billing: React.FC = () => {
                       <Typography variant="caption" color="text.secondary">
                         {item.barcode}{item.batch_id && item.mrp ? ` · MRP ₹${item.mrp.toFixed(2)} batch` : ''}
                       </Typography>
-                      {(item.clearance_percent > 0 || !!item.offer_value || !!item.coupon_amount) && (
+                      {item.rate != null && lineDiscount(item).amount > 0 && (
+                        <Box>
+                          <Chip size="small" color="success"
+                            label={`Special rate −₹${lineDiscount(item).amount.toFixed(2)}`} />
+                        </Box>
+                      )}
+                      {item.rate == null && (item.clearance_percent > 0 || !!item.offer_value || !!item.coupon_amount) && (
                         <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
                           {item.coupon_amount ? (
                             <Chip size="small" color="success" label={`Coupon ${couponCode} −₹${item.coupon_amount.toFixed(2)}`} />
@@ -1255,6 +1378,40 @@ const Billing: React.FC = () => {
                         </Box>
                       )}
                     </TableCell>
+                    {special ? (
+                    <TableCell align="center" sx={{ minWidth: 150 }}>
+                      <TextField
+                        size="small" type="number"
+                        value={item.rate_input ?? (item.rate ?? item.unit_price).toFixed(2)}
+                        onChange={(e) => setRate(index, e.target.value)}
+                        onBlur={() => finishRate(index)}
+                        onFocus={(e) => e.target.select()}
+                        disabled={item.min_rate === null && item.rate == null}
+                        error={!!rateError(item)}
+                        inputProps={{ min: 0, step: '0.01', 'aria-label': `Rate for ${item.product_name}` }}
+                        InputProps={{
+                          startAdornment: <InputAdornment position="start">₹</InputAdornment>,
+                          endAdornment: item.is_loose
+                            ? <InputAdornment position="end">/{item.unit_type}</InputAdornment> : undefined,
+                        }}
+                        sx={{ width: 140 }}
+                      />
+                      <Typography variant="caption" display="block"
+                        color={rateError(item) ? 'error' : 'text.secondary'}>
+                        {rateError(item)
+                          || (item.min_rate === null ? 'Rate fixed (no purchase cost)'
+                            : item.min_rate != null
+                              ? `Min ₹${item.min_rate.toFixed(2)} · Max ₹${(item.max_rate ?? item.unit_price).toFixed(2)}`
+                              : 'Checking allowed rate...')}
+                      </Typography>
+                      {item.rate != null && (
+                        <Typography variant="caption" display="block" color="text.secondary"
+                          sx={{ textDecoration: 'line-through' }}>
+                          Price ₹{item.unit_price.toFixed(2)}
+                        </Typography>
+                      )}
+                    </TableCell>
+                    ) : (
                     <TableCell align="center">
                       ₹{item.unit_price.toFixed(2)}{item.is_loose ? `/${item.unit_type}` : ''}
                       {item.mrp && item.mrp > item.unit_price && (
@@ -1263,6 +1420,7 @@ const Billing: React.FC = () => {
                         </Typography>
                       )}
                     </TableCell>
+                    )}
                     <TableCell align="center">
                       {item.is_loose ? (
                         <Button variant="outlined" onClick={() => editLooseItem(item)}>
@@ -1354,9 +1512,13 @@ const Billing: React.FC = () => {
                 Checkout<Kbd>F9</Kbd>
               </Button>
               <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
-                <ActionTile icon={<PauseCircleOutline />} label="Hold Bill" shortcut="F4"
-                  onClick={holdBill} disabled={itemCount === 0 || holding} />
-                <ActionTile icon={<ReceiptLong />} label={`Held (${heldBills.length})`} shortcut="F7" onClick={openHeldBills} />
+                {!special && (
+                  <>
+                    <ActionTile icon={<PauseCircleOutline />} label="Hold Bill" shortcut="F4"
+                      onClick={holdBill} disabled={itemCount === 0 || holding} />
+                    <ActionTile icon={<ReceiptLong />} label={`Held (${heldBills.length})`} shortcut="F7" onClick={openHeldBills} />
+                  </>
+                )}
                 <ActionTile icon={<DeleteSweep />} label="Clear" shortcut="F8" color="error"
                   onClick={clearBill} disabled={itemCount === 0} />
               </Box>
@@ -1377,7 +1539,7 @@ const Billing: React.FC = () => {
           <Box sx={{ pt: 1 }}>
             <FormControlLabel
               control={<Checkbox checked={splitPayment} onChange={(e) => setSplitPayment(e.target.checked)} />}
-              label="Split payment (more than one mode)"
+              label={special ? 'Part payment / split (pay part now, rest as balance)' : 'Split payment (more than one mode)'}
             />
             {splitPayment ? (
               <Box sx={{ mt: 1, mb: 2 }}>
@@ -1391,7 +1553,18 @@ const Billing: React.FC = () => {
                       helperText={mode === 'points'
                         ? `${pointsBalance} points · up to ₹${maxPointsAmount.toFixed(2)} on this bill` : undefined}
                     />
-                    {mode === 'points' ? (
+                    {mode === 'credit' ? (
+                      <Button
+                        size="small" sx={{ flex: 1, alignSelf: 'flex-start', height: 40 }}
+                        onClick={() => setSplitAmounts((a) => {
+                          const others = splitModes.filter(({ mode: m }) => m !== 'credit')
+                            .reduce((s, { mode: m }) => s + toAmount(a[m]), 0);
+                          return { ...a, credit: Math.max(0, round2(getGrandTotal() - others)).toFixed(2) };
+                        })}
+                      >
+                        Rest as balance
+                      </Button>
+                    ) : mode === 'points' ? (
                       <Button
                         size="small" sx={{ flex: 1, alignSelf: 'flex-start', height: 40 }} disabled={maxPointsAmount <= 0}
                         onClick={() => setSplitAmounts((a) => ({ ...a, points: maxPointsAmount.toFixed(2) }))}
@@ -1424,7 +1597,7 @@ const Billing: React.FC = () => {
                     </ToggleButton>
                   ))}
                 </ToggleButtonGroup>
-                {paymentMode !== 'cash' && (
+                {paymentMode !== 'cash' && paymentMode !== 'credit' && (
                   <TextField
                     fullWidth
                     label={paymentMode === 'upi' ? 'UPI transaction ID (optional)' : 'Card last 4 digits (optional)'}
@@ -1486,8 +1659,17 @@ const Billing: React.FC = () => {
                 </Box>
               </Box>
             )}
+            {creditDue > 0 && (
+              <Alert severity={creditError ? 'warning' : 'info'} sx={{ mb: 2 }}>
+                ₹{creditDue.toFixed(2)} will be left as balance.
+                {knownCustomer && existingDue > 0 && ` Customer already owes ₹${existingDue.toFixed(2)};`}
+                {' '}total due after this bill: ₹{round2(existingDue + creditDue).toFixed(2)}.
+                {creditError && <Typography variant="body2" fontWeight={600}>{creditError}</Typography>}
+              </Alert>
+            )}
             <TextField
-              fullWidth autoFocus label="Customer Mobile (Optional)" value={customerPhone}
+              fullWidth autoFocus label={creditDue > 0 ? 'Customer Mobile (Required)' : 'Customer Mobile (Optional)'}
+              value={customerPhone}
               onChange={(e) => handleMobileChange(e.target.value)}
               error={!mobileValid}
               helperText={!mobileValid ? 'Enter a 10-digit mobile number starting with 6-9'
@@ -1506,6 +1688,11 @@ const Billing: React.FC = () => {
                 Returning customer{knownCustomer.customer_name ? `: ${knownCustomer.customer_name}` : ''} ·{' '}
                 {knownCustomer.visits} visit{knownCustomer.visits === 1 ? '' : 's'} · ₹{Number(knownCustomer.total_spent).toFixed(2)} spent
                 {knownCustomer.last_visit ? ` · last on ${new Date(knownCustomer.last_visit + 'Z').toLocaleDateString('en-IN')}` : ''}
+                {Number(knownCustomer.credit_balance || 0) > 0 && (
+                  <Typography component="span" fontWeight={700} color="warning.main">
+                    {' '}· Owes ₹{Number(knownCustomer.credit_balance).toFixed(2)}
+                  </Typography>
+                )}
                 {loyalty?.enabled && (
                   <>
                     {' '}· {pointsBalance} points (₹{Number(knownCustomer.points_value || 0).toFixed(2)})
@@ -1514,7 +1701,9 @@ const Billing: React.FC = () => {
                 )}
               </Alert>
             )}
-            <TextField fullWidth label="Customer Name (Optional)" value={customerName} onChange={(e) => setCustomerName(e.target.value)} sx={{ mb: 2 }} />
+            <TextField fullWidth label={creditDue > 0 ? 'Customer Name (Required)' : 'Customer Name (Optional)'}
+              value={customerName} onChange={(e) => setCustomerName(e.target.value)} sx={{ mb: 2 }}
+              error={creditDue > 0 && !customerName.trim()} />
             <TextField
               fullWidth label="Customer GSTIN (for business buyers, optional)" value={customerGstin}
               onChange={(e) => setCustomerGstin(e.target.value.toUpperCase().trim())}
@@ -1529,6 +1718,7 @@ const Billing: React.FC = () => {
                 label={`Goods delivered to ${stateNameFromCode(customerStateCode)} (charge IGST)`}
               />
             )}
+            {!special && (<>
             <Box sx={{ display: 'flex', gap: 1, mt: 2 }}>
               <TextField
                 fullWidth size="small" label="Coupon Code (Optional)" value={couponInput} disabled={!!couponCode}
@@ -1553,6 +1743,8 @@ const Billing: React.FC = () => {
                 {coupon.notes.map((n) => <Typography key={n} variant="caption" display="block">{n}</Typography>)}
               </Alert>
             ))}
+            </>)}
+            {ratesError && <Alert severity="error" sx={{ mt: 2 }}>{ratesError}</Alert>}
             <Box
               sx={{
                 mt: 3,
@@ -1563,6 +1755,11 @@ const Billing: React.FC = () => {
               }}
             >
               <Typography variant="h4" color="primary" fontWeight={700}>Total: ₹{getGrandTotal().toFixed(2)}</Typography>
+              {creditDue > 0 && (
+                <Typography variant="h6" color="warning.main" fontWeight={700} sx={{ mt: 0.5 }}>
+                  Paid now ₹{round2(getGrandTotal() - creditDue).toFixed(2)} · Balance ₹{creditDue.toFixed(2)}
+                </Typography>
+              )}
               {changeDue !== null && changeDue >= 0 && (
                 <Typography variant="h5" color="success.main" fontWeight={700} sx={{ mt: 0.5 }}>
                   Change: ₹{changeDue.toFixed(2)}
@@ -1580,6 +1777,8 @@ const Billing: React.FC = () => {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <ReceivePaymentDialog open={receiveOpen} onClose={() => { setReceiveOpen(false); focusSearch(); }} />
 
       <Dialog
         open={heldOpen}

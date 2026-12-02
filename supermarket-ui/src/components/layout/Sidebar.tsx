@@ -43,6 +43,8 @@ import {
   RequestQuote,
   LockClock,
   DeliveryDining,
+  Handshake,
+  AccountBalanceWallet,
 } from '@mui/icons-material';
 import { useAuth } from '../../context/AuthContext';
 import { useOrderAlerts } from '../../context/OrderAlertsContext';
@@ -64,6 +66,8 @@ interface NavItem {
   icon: React.ReactNode;
   adminOnly?: boolean;
   supervisor?: boolean;
+  // Shown to admins and users the admin allowed to use Special Sale
+  specialSale?: boolean;
   group?: string;
 }
 
@@ -77,6 +81,7 @@ const navGroups = ['Sales', 'Catalog', 'Stock & Purchasing', 'Promotions', 'Insi
 const navItems: NavItem[] = [
   { title: 'Dashboard', path: '/dashboard', icon: <Dashboard /> },
   { title: 'Billing / POS', path: '/billing', icon: <PointOfSale /> },
+  { title: 'Special Sale', path: '/special-sale', icon: <Handshake />, specialSale: true },
   { title: 'Products', path: '/products', icon: <Sell />, adminOnly: true, supervisor: true, group: 'Catalog' },
   { title: 'Categories', path: '/categories', icon: <Category />, adminOnly: true, group: 'Catalog' },
   { title: 'Locations', path: '/locations', icon: <Place />, adminOnly: true, supervisor: true, group: 'Catalog' },
@@ -91,6 +96,7 @@ const navItems: NavItem[] = [
   { title: 'Invoices', path: '/invoices', icon: <Receipt />, group: 'Sales' },
   { title: 'Shifts', path: '/shifts', icon: <LockClock />, adminOnly: true, supervisor: true, group: 'Sales' },
   { title: 'Customers', path: '/customers', icon: <Contacts />, group: 'Sales' },
+  { title: 'Dues & Special Rates', path: '/dues', icon: <AccountBalanceWallet />, adminOnly: true, supervisor: true, group: 'Sales' },
   { title: 'Reports', path: '/reports', icon: <BarChart />, adminOnly: true, group: 'Insights' },
   { title: 'GST Returns', path: '/gst-returns', icon: <RequestQuote />, adminOnly: true, group: 'Insights' },
   { title: 'Users', path: '/users', icon: <People />, adminOnly: true, group: 'Administration' },
@@ -107,11 +113,12 @@ const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { isAdmin, isSupervisor, user } = useAuth();
+  const { isAdmin, isSupervisor, canSpecialSale, user } = useAuth();
   const { waiting } = useOrderAlerts();
 
   const filteredNavItems = navItems.filter(
-    (item) => !item.adminOnly || isAdmin || (item.supervisor && isSupervisor)
+    (item) => (!item.adminOnly || isAdmin || (item.supervisor && isSupervisor))
+      && (!item.specialSale || canSpecialSale)
   );
 
   const sections: NavSection[] = [

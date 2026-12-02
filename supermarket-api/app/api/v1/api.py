@@ -23,6 +23,7 @@ from app.api.v1.endpoints import (
     offers,
     coupons,
     customers,
+    credit,
     invoices,
     reports,
     gst_reports,
@@ -96,6 +97,9 @@ api_router.include_router(coupons.router, prefix="/coupons", tags=["Coupons"])
 
 # Customers
 api_router.include_router(customers.router, prefix="/customers", tags=["Customers"])
+
+# Customer credit (dues from Special Sale bills)
+api_router.include_router(credit.router, prefix="/credit", tags=["Customer Credit"])
 
 # Invoice management
 api_router.include_router(invoices.router, prefix="/invoices", tags=["Invoices"])

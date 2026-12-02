@@ -114,7 +114,8 @@ The right panel shows **Subtotal**, **Tax**, and **Grand Total**.
 ### Complete a sale
 
 1. Click **Checkout** (disabled if the cart is empty).
-2. Choose **Payment Mode**: Cash, Card, or UPI.
+2. Choose **Payment Mode**: Cash or UPI (and Card when **Accept card payments** is on in Settings → Billing).
+   - **UPI:** when the store UPI ID is set (Settings → Payments), a QR code for the exact UPI amount is shown. The customer scans it with any UPI app (Google Pay, PhonePe, Paytm, BHIM…) and the amount fills in by itself. The money goes straight to the store's UPI account; the system is not told about it, so **check that the payment has arrived on the store's UPI app** before completing the bill. Optionally type the UPI transaction ID. In a split bill the QR code is for the UPI part only.
 3. Optionally enter **Customer Name** and **Customer Phone**.
 4. Confirm the total, then click **Complete & Print**.
 5. Success toast shows the sale / invoice number (for example `Sale completed! Invoice: …`).
@@ -193,6 +194,10 @@ Type only the **Item Name** (e.g. `Salt`, without size or brand). The **Display 
 
 The display name can be changed by hand if really needed; it then stops following the item name, pack size and brand until you click the reset button next to it. Products that existed before item names were introduced keep their old name as a hand-set name: check the item name and pack size, then click reset to switch to the generated name.
 
+Create one product per pack size (e.g. `Chana Dal 250 g MF`, `Chana Dal 500 g MF`, `Chana Dal 1 kg MF`), each with its own barcode, price and stock. In the online shop, packed products with the same **Item Name** and **Brand** are shown as one item and the customer picks the size, so keep the item name spelt the same for every size.
+
+Turn off **Sell online** in the product form to sell a product in store only; it disappears from the online shop (and from carts there) but billing at the counter is unchanged. For example, keep loose dal and rice in store for self-packing and sell their MF packs online, while loose fruit and vegetables stay online and are weighed by staff when the order is packed. New products are sold online by default.
+
 ### Add a product
 
 1. Click **Add Product**.
@@ -242,9 +247,13 @@ A product can be placed at several locations. Each location's role comes from it
 
 ### View, edit or delete
 
-- Eye — detail dialog: product no, name, type, status, brand, barcode, category, HSN code, MRP (packed items), selling price, purchase price, GST %, stock, reorder level, unit, expiry date (with days left) and locations; click **Edit** to open the edit form
+- Eye — detail dialog: picture, product no, name, type, status, brand, barcode, category, HSN code, MRP (packed items), selling price, purchase price, GST %, stock, reorder level, unit, expiry date (with days left) and locations; click **Edit** to open the edit form
 - Pencil — edit and **Save**
 - Trash — confirm **Delete this product?**
+
+### Product picture (Admin, Supervisor)
+
+Pictures show in the product list and on the shop website. Open a product with the pencil, then use **Add picture** (or **Replace**) next to the product type and pick a JPG, PNG or WEBP file up to 5 MB. The picture is saved at once; **Remove** deletes it. For a new product, save it first and then edit it to add the picture. A square photo of the pack on a plain background looks best; phone photos are turned upright automatically.
 
 **Tips**
 
@@ -421,7 +430,7 @@ Remove a line with trash before printing.
 
 ## 12. Online Orders
 
-Home delivery orders placed on the shop website (`shop.mfmart.co.in`), for stores with online ordering switched on.
+Home delivery orders placed on your store's shop website (e.g. `demo-shop.mfmart.co.in`, `warsi-shop.mfmart.co.in`), for stores with online ordering switched on.
 
 ### New order alerts
 
@@ -440,6 +449,8 @@ The tabs are **New**, **To pack**, **Packed**, **Out for delivery**, **Delivered
 5. **Delivered** — choose how the customer paid (**Cash** or **UPI**, with an optional UPI reference) and confirm. The order is billed as a normal sale: tax invoice, loyalty points, stock taken off, and the payment goes into the **open cash drawer shift** (open one first if the store requires shifts). The delivery charge is billed as a separate line (SAC 996813, GST 18%). The customer is never charged more than the price shown when they ordered.
 
 Stock is held for open orders, so other online customers cannot order it, but counter billing is not blocked. Customers can cancel their order themselves until it is packed.
+
+Customers who turned on order updates on the shop website get a notification on their phone or computer when you **Confirm**, send the order **Out for delivery** (with the amount to keep ready), mark it **Delivered**, or cancel it (with your reason). Packing is not announced. The order page on the shop website also updates by itself.
 
 ### Cancel an order (Supervisor, Admin)
 
@@ -588,8 +599,25 @@ Store name, phone, email, GST number, address. **Save Settings**. These values a
 - **Invoice Footer Text** (for example *Thank you for shopping with us!*)
 - **Require an open cash drawer shift for billing, returns and voids** (off by default)
 - **Shift difference needing approval (₹)** (default 100)
+- **Accept card payments** (off by default): shows **Card** as a payment mode at billing and as a refund mode on returns. Turn it on when the store has a card machine. Returns of a sale paid by card can always be refunded to card.
 
 Save after changes. Currency in the UI is **₹**.
+
+### Online Ordering Settings
+
+- **Show this store on the shop website and take online orders** — switches online ordering on or off for the store.
+- **Delivery pincodes** — 6-digit pincodes separated by commas (for example `210431`). Customers can only place orders to these pincodes; other addresses are greyed out at checkout. At least one pincode is needed to switch online ordering on.
+- **Delivery charge (₹)** and **Free delivery from (₹)** — orders with items worth less than the free delivery amount pay the delivery charge (default ₹30 below ₹300).
+
+Changes show on the shop website within about a minute.
+
+### Payment Settings
+
+The store's payment accounts. Only this store's admins can see or change them; other stores, supervisors and cashiers cannot. Every change is recorded in **Audit Logs** (secrets only as "saved" or not).
+
+- **Store UPI ID** (for example `mfmart@okicici`): billing shows a payment QR code for this ID; empty = no QR code. Cashiers see only the QR code and the payee name.
+- **UPI payee name**: name shown in the customer's UPI app (empty = store name)
+- **Razorpay key ID, key secret and webhook secret** (not in use yet; for online payments later): the secrets are stored encrypted and are never shown again, only **Saved**. Leave a secret box empty to keep the saved one, type a new one to replace it, or click **Remove saved secret**. Secrets can be saved only once the server's `PAYMENT_ENCRYPTION_KEY` is set.
 
 ---
 

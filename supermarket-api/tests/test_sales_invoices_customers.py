@@ -90,7 +90,8 @@ def test_sale_rejects_bad_payments(client, product, cashier_headers):
     assert pay(payments=[{"mode": "cash", "amount": 60}, {"mode": "cash", "amount": 50}]) == 422
     assert pay(payments=[]) == 422
     assert pay(payments=[{"mode": "card", "amount": 0}]) == 422
-    assert pay(payments=[{"mode": "credit", "amount": 110}]) == 422
+    # A balance can be left only on a Special Sale
+    assert pay(payments=[{"mode": "credit", "amount": 110}]) == 400
     assert pay(cash_tendered=100) == 400
     assert pay(payment_mode="card", cash_tendered=200) == 400
     assert pay(payments=[{"mode": "cash", "amount": 60}, {"mode": "card", "amount": 50}],

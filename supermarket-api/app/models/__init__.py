@@ -24,6 +24,7 @@ from app.models.order import CustomerAddress, Order, OrderItem
 from app.models.sale import Sale, SaleItem, SalePayment
 from app.models.sale_return import SaleReturn, SaleReturnItem
 from app.models.loyalty_transaction import LoyaltyTransaction
+from app.models.customer_credit import CustomerPayment, CustomerPaymentAllocation, CustomerLedgerEntry
 from app.models.held_bill import HeldBill
 from app.models.cashier_shift import CashierShift, ShiftCashMovement
 from app.models.invoice import Invoice
@@ -66,6 +67,9 @@ __all__ = [
     "SaleReturn",
     "SaleReturnItem",
     "LoyaltyTransaction",
+    "CustomerPayment",
+    "CustomerPaymentAllocation",
+    "CustomerLedgerEntry",
     "HeldBill",
     "CashierShift",
     "ShiftCashMovement",

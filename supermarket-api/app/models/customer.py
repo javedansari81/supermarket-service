@@ -2,7 +2,7 @@
 Customer model, identified by mobile number
 """
 from sqlalchemy import (Column, Integer, String, DateTime, ForeignKey, UniqueConstraint,
-                        CheckConstraint)
+                        CheckConstraint, Numeric)
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 from app.models.base import TimestampMixin, StatusMixin
@@ -21,6 +21,10 @@ class Customer(Base, TimestampMixin, StatusMixin):
     # Cached loyalty balance (loyalty_transactions is the ledger); last earn/redeem drives expiry
     points_balance = Column(Integer, nullable=False, default=0, server_default='0')
     loyalty_last_activity = Column(DateTime)
+    # Amount owed (sum of amount_due of the customer's bills; customer_ledger is the history)
+    credit_balance = Column(Numeric(12, 2), nullable=False, default=0, server_default='0')
+    # Most the customer may owe; None = no limit
+    credit_limit = Column(Numeric(12, 2))
 
     # Relationships
     tenant = relationship("Tenant", back_populates="customers")
@@ -29,6 +33,7 @@ class Customer(Base, TimestampMixin, StatusMixin):
     __table_args__ = (
         UniqueConstraint('tenant_id', 'mobile', name='uq_customers_tenant_mobile'),
         CheckConstraint('points_balance >= 0', name='customers_points_balance_check'),
+        CheckConstraint('credit_balance >= 0', name='customers_credit_balance_check'),
         {'extend_existing': True}
     )
 

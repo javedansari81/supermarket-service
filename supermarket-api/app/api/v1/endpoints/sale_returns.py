@@ -16,6 +16,7 @@ from app.core.batches import sync_batches
 from app.core.loyalty import reverse_for_sale, POINTS_MODE
 from app.core.online_orders import DELIVERY_PRODUCT_NO
 from app.core.shifts import shift_for_cash
+from app.core.credit import CREDIT_MODE, adjust_for_return, collected_on, reverse_for_void
 from app.models.audit_log import AuditLog
 from app.models.product_batch import ProductBatch
 from app.models.sale import Sale, SaleItem
@@ -109,6 +110,8 @@ def void_block(sale: Sale, context: TenantContext, days: int, has_returns: bool)
         return 400, "Sale is already voided"
     if has_returns:
         return 400, "Sale has returns; process a return instead of voiding"
+    if collected_on(sale) > 0:
+        return 400, "Payments were received against this bill's balance; process a return instead"
     if context.is_admin:
         return None
     if context.is_supervisor:
@@ -296,6 +299,7 @@ def get_returnable(
         payment_mode=sale.payment_mode,
         total_amount=sale.total_amount,
         returned_amount=sum((r.total_amount or Decimal("0") for r in sale.returns), Decimal("0")),
+        amount_due=sale.amount_due or Decimal("0"),
         days_since_sale=days,
         return_window_days=RETURN_WINDOW_DAYS,
         within_window=days <= RETURN_WINDOW_DAYS,
@@ -447,6 +451,14 @@ def create_return(
             and sale_return.points_refund_amount >= sale_return.total_amount):
         sale_return.refund_mode = POINTS_MODE
 
+    # What is still owed on the bill is reduced first; only the rest is refunded
+    money = sale_return.total_amount - (sale_return.points_refund_amount or zero)
+    db.flush()
+    sale_return.credit_adjusted = adjust_for_return(db, sale, money, context.user_id,
+                                                    sale_return.id, sale_return.return_no)
+    if money > 0 and sale_return.credit_adjusted >= money:
+        sale_return.refund_mode = CREDIT_MODE
+
     returned_now = {i.sale_item_id: i.quantity for i in return_items}
     if all(
         already.get(i.id, {}).get("quantity", zero) + returned_now.get(i.id, zero) >= i.quantity
@@ -503,6 +515,8 @@ def void_sale(
     sale.void_shift_id = shift.id if shift else None
     reverse_for_sale(db, sale, sale.total_amount, sale.total_amount, context.user_id,
                      remarks=f"Void of sale {sale.sale_no}")
+    db.flush()
+    reverse_for_void(db, sale, context.user_id)
     db.flush()
 
     record_audit(db, request, context.tenant_id, context.user_id, AuditLog.ACTION_UPDATE,

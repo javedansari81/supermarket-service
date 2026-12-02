@@ -13,6 +13,7 @@ from app.core.clearance import today_ist
 from app.models.audit_log import AuditLog
 from app.models.invoice import Invoice
 from app.models.loyalty_transaction import LoyaltyTransaction
+from app.models.customer_credit import CustomerLedgerEntry
 from app.models.sale import Sale, SaleItem
 from app.models.tenant import Tenant
 from app.models.tenant_setting import TenantSetting
@@ -257,6 +258,16 @@ def get_invoice_print_data(
         ).order_by(LoyaltyTransaction.id.desc()).first()
         points_balance = checkout_txn.balance_after if checkout_txn else None
 
+    # Balance left unpaid on a Special Sale bill, and the customer's total due right after it
+    credit_amount = float(sale.credit_amount or 0) if sale else 0.0
+    customer_due = None
+    if credit_amount:
+        entry = db.query(CustomerLedgerEntry).filter(
+            CustomerLedgerEntry.sale_id == sale.id,
+            CustomerLedgerEntry.entry_type == CustomerLedgerEntry.TYPE_SALE_CREDIT
+        ).first()
+        customer_due = float(entry.balance_after) if entry else None
+
     is_duplicate = (invoice.printed_count or 0) > 0
     if mark_printed:
         invoice.printed_count = (invoice.printed_count or 0) + 1
@@ -297,6 +308,9 @@ def get_invoice_print_data(
         total_amount=float(invoice.total_amount or 0),
         mrp_savings=float(round(mrp_savings, 2)),
         coupon_code=sale.coupon_code if sale else None,
+        credit_amount=credit_amount,
+        amount_due=float(sale.amount_due or 0) if sale else 0.0,
+        customer_due=customer_due,
         tax_inclusive=tax_inclusive,
         payment_mode=(sale.payment_mode if sale else None) or invoice.payment_mode or "cash",
         payments=[PaymentLine(mode=p.mode, amount=float(p.amount), reference=p.reference)

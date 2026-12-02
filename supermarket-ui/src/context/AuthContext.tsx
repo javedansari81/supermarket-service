@@ -15,6 +15,8 @@ interface AuthContextType {
   logout: () => void;
   isAdmin: boolean;
   isSupervisor: boolean;
+  // Admin, or a user the admin allowed to use the Special Sale screen
+  canSpecialSale: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -57,7 +59,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       if (storedToken && storedUser && now - lastActivity < IDLE_TIMEOUT_MS && expiresAt > now) {
         localStorage.setItem(LAST_ACTIVITY_KEY, String(now));
         setToken(storedToken);
-        setUser(JSON.parse(storedUser));
+        const restored: User = JSON.parse(storedUser);
+        setUser(restored);
+        api.get(API_ENDPOINTS.ME)
+          .then((res) => {
+            const updated = { ...restored, can_special_sale: !!res.data.can_special_sale };
+            localStorage.setItem('user', JSON.stringify(updated));
+            setUser(updated);
+          })
+          .catch(() => undefined);
       } else {
         clearStoredSession();
         setToken(null);
@@ -139,6 +149,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       tenant_id: authData.tenant_id,
       tenant_name: authData.tenant_name,
       status: 'active',
+      can_special_sale: !!authData.can_special_sale,
     };
     
     storeToken(authData);
@@ -164,6 +175,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     logout,
     isAdmin: user?.role === 'admin',
     isSupervisor: user?.role === 'supervisor',
+    canSpecialSale: user?.role === 'admin' || !!user?.can_special_sale,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

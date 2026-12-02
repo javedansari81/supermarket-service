@@ -29,6 +29,9 @@ class SaleReturn(Base):
     points_refunded = Column(Integer, default=0, nullable=False, server_default='0')
     points_refund_amount = Column(Numeric(12, 2), default=0, nullable=False, server_default='0')
     points_reversed = Column(Integer, default=0, nullable=False, server_default='0')
+    # Part of the return taken off the bill's unpaid balance instead of refunded (refund_mode
+    # 'credit' when all of it was)
+    credit_adjusted = Column(Numeric(12, 2), default=0, nullable=False, server_default='0')
     reason = Column(Text)
     window_override = Column(Boolean, default=False, nullable=False)
     # Cash drawer shift the refund was paid from

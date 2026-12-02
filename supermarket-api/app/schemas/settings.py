@@ -3,7 +3,7 @@ Settings schemas
 """
 import re
 from decimal import Decimal
-from typing import Optional, List
+from typing import Optional, List, Annotated
 from pydantic import BaseModel, Field, field_validator
 from app.core.upi import UPI_ID_PATTERN
 
@@ -118,6 +118,10 @@ class BillingSettings(BaseModel):
     shift_variance_limit: Decimal = Field(Decimal("100"), ge=0, le=100000, max_digits=8, decimal_places=2)
     # Card offered as a payment / refund mode at billing (needs a card machine)
     card_payments_enabled: bool = False
+    # Most a Special Sale rate may be below the selling price, in %; None = no limit
+    # (a rate can never go below purchase cost either way)
+    special_sale_max_discount_percent: Optional[
+        Annotated[Decimal, Field(gt=0, lt=100, max_digits=5, decimal_places=2)]] = None
     # Read only: the store has a UPI ID (Settings > Payments), so billing shows a QR code
     upi_configured: bool = False
 

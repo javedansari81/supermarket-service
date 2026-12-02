@@ -10,10 +10,12 @@ interface ProtectedRouteProps {
   children: React.ReactNode;
   requireAdmin?: boolean;
   requireSupervisor?: boolean;
+  // Admins and users the admin allowed to use the Special Sale screen
+  requireSpecialSale?: boolean;
 }
 
-const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, requireAdmin = false, requireSupervisor = false }) => {
-  const { isAuthenticated, isLoading, isAdmin, isSupervisor } = useAuth();
+const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, requireAdmin = false, requireSupervisor = false, requireSpecialSale = false }) => {
+  const { isAuthenticated, isLoading, isAdmin, isSupervisor, canSpecialSale } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
@@ -38,6 +40,10 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, requireAdmin 
   }
 
   if (requireSupervisor && !isAdmin && !isSupervisor) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  if (requireSpecialSale && !canSpecialSale) {
     return <Navigate to="/dashboard" replace />;
   }
 

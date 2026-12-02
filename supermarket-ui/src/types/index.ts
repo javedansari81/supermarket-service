@@ -17,6 +17,8 @@ export interface AuthToken {
   role: string;
   tenant_id: number;
   tenant_name: string;
+  // Admin, or a user the admin allowed to use the Special Sale screen
+  can_special_sale?: boolean;
 }
 
 export interface Role {
@@ -35,6 +37,7 @@ export interface User {
   tenant_name?: string;
   status: string;
   last_login?: string;
+  can_special_sale?: boolean;
 }
 
 // Tenant types
@@ -199,7 +202,95 @@ export interface Customer {
   points_balance: number;
   points_value: number;
   points_expires_at?: string;
+  // Owed from Special Sale bills; most the customer may owe (null = no limit)
+  credit_balance?: number;
+  credit_limit?: number | null;
   created_at: string;
+}
+
+// Customer credit (dues from Special Sale bills)
+export interface OpenBill {
+  sale_id: number;
+  sale_no: string;
+  invoice_no?: string | null;
+  sale_date: string;
+  total_amount: number;
+  credit_amount: number;
+  amount_due: number;
+}
+
+export interface CreditLedgerEntry {
+  id: number;
+  entry_type: 'sale_credit' | 'payment' | 'return_credit' | 'void_reversal' | 'adjustment';
+  amount: number;
+  balance_after: number;
+  sale_id?: number | null;
+  sale_no?: string | null;
+  payment_id?: number | null;
+  receipt_no?: string | null;
+  return_no?: string | null;
+  remarks?: string | null;
+  created_by_name?: string | null;
+  created_at: string;
+}
+
+export interface CustomerCredit {
+  customer_id: number;
+  mobile: string;
+  customer_name?: string | null;
+  credit_balance: number;
+  credit_limit?: number | null;
+  open_bills: OpenBill[];
+  ledger: CreditLedgerEntry[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface CreditPaymentReceipt {
+  id: number;
+  receipt_no: string;
+  customer_id: number;
+  customer_name?: string | null;
+  mobile: string;
+  mode: string;
+  amount: number;
+  reference?: string | null;
+  remarks?: string | null;
+  balance_before: number;
+  balance_after: number;
+  allocations: { sale_id: number; sale_no: string; amount: number }[];
+  created_by_name?: string | null;
+  created_at: string;
+}
+
+export interface DuesRow {
+  customer_id: number;
+  mobile: string;
+  customer_name?: string | null;
+  credit_balance: number;
+  credit_limit?: number | null;
+  open_bills: number;
+  oldest_due_date?: string | null;
+  days_overdue?: number | null;
+  last_payment_at?: string | null;
+}
+
+export interface SpecialRateRow {
+  sale_id: number;
+  sale_no: string;
+  sale_date: string;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  product_name: string;
+  quantity: number;
+  unit_type?: string | null;
+  selling_price: number;
+  rate_charged: number;
+  discount_amount: number;
+  line_total: number;
+  status: string;
+  created_by_name?: string | null;
 }
 
 // Loyalty points types
@@ -492,7 +583,7 @@ export interface ShiftReport extends CashierShift {
   report_type: 'X' | 'Z';
   cash: {
     opening_float: number; cash_sales: number; cash_refunds: number; cash_voids: number;
-    cash_in: number; cash_out: number; expected_cash: number;
+    cash_in: number; cash_out: number; dues_cash?: number; expected_cash: number;
   };
   denominations: { value: number; count: number; amount: number }[];
   modes: { mode: string; collected: number; refunded: number; voided: number; net: number }[];
@@ -501,6 +592,8 @@ export interface ShiftReport extends CashierShift {
   void_count: number;
   return_count: number;
   variance_limit: number;
+  // Customer dues collected during the shift, per mode
+  dues_collected?: { mode: string; payments: number; amount: number }[];
 }
 
 // Online orders (from the customer shop)
