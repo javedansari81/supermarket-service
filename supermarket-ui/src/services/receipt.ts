@@ -283,3 +283,78 @@ export const printPaymentReceipt = async (paymentId: number): Promise<void> => {
   ]);
   printHtml(buildPaymentReceiptHtml(payment.data, store.data.store_name || 'Store', store.data.store_phone));
 };
+
+// Picking list for a Special Sale cart: what to pick, from where, with tick boxes; no prices
+export interface PickingLine {
+  product_name: string;
+  barcode?: string;
+  quantity: number;
+  unit_type: string;
+  is_loose: boolean;
+  mrp?: number;
+  batch_mrp?: boolean;
+  // Display shelf first, then storage, e.g. "D01-4 (Ground)"
+  locations: string[];
+}
+
+export interface PickingListData {
+  store_name: string;
+  customer_name?: string;
+  customer_phone?: string;
+  prepared_by?: string;
+  lines: PickingLine[];
+}
+
+export const buildPickingListHtml = (d: PickingListData): string => {
+  // Sorted by first location so the picker walks the store once; items without one go last
+  const sorted = [...d.lines].sort((a, b) =>
+    (a.locations[0] || '￿').localeCompare(b.locations[0] || '￿') || a.product_name.localeCompare(b.product_name));
+  const qtyText = (l: PickingLine) => (l.is_loose ? `${Number(l.quantity.toFixed(3))} ${l.unit_type}` : `${l.quantity}`);
+  const rows = sorted.map((l, i) => `
+    <tr>
+      <td class="c">${i + 1}</td>
+      <td><b>${esc(l.product_name)}</b>${l.barcode ? `<div class="small">${esc(l.barcode)}</div>` : ''}
+        ${l.batch_mrp && l.mrp ? `<div class="small b">Pick MRP ${money(l.mrp)} packs</div>` : ''}</td>
+      <td class="r b big">${esc(qtyText(l))}</td>
+      <td>${l.locations.length ? l.locations.map(esc).join('<br>') : '<span class="small">Not assigned</span>'}</td>
+      <td class="c box">&#9744;</td>
+      <td class="c box">&#9744;</td>
+    </tr>`).join('');
+  const now = new Date().toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Picking list</title><style>
+    @page { size: A4 portrait; margin: 12mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, sans-serif; font-size: 12px; color: #000; }
+    h1 { font-size: 18px; margin: 0; } h2 { font-size: 15px; margin: 2px 0 8px; letter-spacing: 1px; }
+    .c { text-align: center; } .r { text-align: right; } .b { font-weight: bold; } .small { font-size: 10px; color: #333; }
+    .big { font-size: 14px; } .box { font-size: 20px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #000; padding: 5px 6px; vertical-align: top; }
+    th { background: #eee; font-size: 11px; }
+    tr { page-break-inside: avoid; }
+    .meta td { border: 0; padding: 2px 0; }
+    .sign td { border: 0; padding: 14px 0 0; }
+  </style></head><body>
+    <div class="c"><h1>${esc(d.store_name)}</h1><h2>PICKING LIST</h2></div>
+    <table class="meta">
+      <tr><td><b>Date:</b> ${esc(now)}</td><td class="r">${d.prepared_by ? `<b>Prepared by:</b> ${esc(d.prepared_by)}` : ''}</td></tr>
+      <tr><td><b>Customer:</b> ${esc(d.customer_name || '________________')}</td>
+        <td class="r"><b>Phone:</b> ${esc(d.customer_phone || '____________')}</td></tr>
+    </table>
+    <br>
+    <table>
+      <tr><th style="width:5%">#</th><th>Item</th><th style="width:12%" class="r">Qty</th>
+        <th style="width:20%">Location</th><th style="width:8%">Picked</th><th style="width:8%">Packed</th></tr>
+      ${rows}
+    </table>
+    <p><b>Total items:</b> ${d.lines.length}</p>
+    <table class="sign">
+      <tr><td>Picked by: ________________</td><td>Packed by: ________________</td></tr>
+      <tr><td>Bags / boxes: ______</td><td>Ready at (time): ________</td></tr>
+    </table>
+  </body></html>`;
+};
+
+export const printPickingList = (data: PickingListData): void => printHtml(buildPickingListHtml(data));

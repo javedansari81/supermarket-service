@@ -60,7 +60,8 @@ import PageHeader from '../components/layout/PageHeader';
 import { API_ENDPOINTS } from '../config/api';
 import toast from 'react-hot-toast';
 import { ConfirmOptions, useConfirm } from '../components/common/ConfirmDialog';
-import { printReceipt } from '../services/receipt';
+import { printReceipt, printPickingList } from '../services/receipt';
+import { useAuth } from '../context/AuthContext';
 import ShiftControl from '../components/sales/ShiftControl';
 import ReceivePaymentDialog from '../components/sales/ReceivePaymentDialog';
 import { stateNameFromCode } from '../config/gst';
@@ -277,6 +278,7 @@ interface UpiQr { amount: number; payee_name: string; qr_image: string }
 const SHORTCUTS: { key: string; label: string }[] = [
   { key: 'F2', label: 'Search / scan' },
   { key: 'F4', label: 'Hold bill' },
+  { key: 'F6', label: 'Picking list (Special Sale)' },
   { key: 'F7', label: 'Held bills' },
   { key: 'F8', label: 'Clear bill' },
   { key: 'F9', label: 'Checkout, then complete sale' },
@@ -391,9 +393,11 @@ const Billing: React.FC<BillingProps> = ({ special = false }) => {
   const [upiQr, setUpiQr] = useState<UpiQr | null>(null);
   const [upiQrError, setUpiQrError] = useState('');
   const [receiveOpen, setReceiveOpen] = useState(false);
+  const [printingPick, setPrintingPick] = useState(false);
+  const { user } = useAuth();
 
   const loadHeldBills = () =>
-    api.get(API_ENDPOINTS.HELD_BILLS)
+    api.get(API_ENDPOINTS.HELD_BILLS, { params: { sale_type: special ? 'special' : 'regular' } })
       .then((res) => setHeldBills(res.data.items))
       .catch(() => undefined);
 
@@ -417,6 +421,8 @@ const Billing: React.FC<BillingProps> = ({ special = false }) => {
     api.get<LoyaltySettings>(API_ENDPOINTS.SETTINGS_LOYALTY)
       .then((res) => setLoyalty(res.data))
       .catch(() => undefined);
+    // Runs once per screen: Billing and Special Sale are separate mounts (keyed routes)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const gstinValid = !customerGstin || GSTIN_REGEX.test(customerGstin);
@@ -955,12 +961,14 @@ const Billing: React.FC<BillingProps> = ({ special = false }) => {
           offer_name: item.offer_name,
           offer_type: item.offer_type,
           offer_value: item.offer_value,
+          rate: special && item.rate != null ? item.rate : undefined,
           line_total: item.line_total,
         })),
         label: label.trim() || undefined,
         customer_name: customerName.trim() || undefined,
         customer_phone: customerPhone || undefined,
-        coupon_code: couponCode || undefined,
+        coupon_code: special ? undefined : couponCode || undefined,
+        sale_type: special ? 'special' : 'regular',
       };
       if (heldBillId) await api.put(`${API_ENDPOINTS.HELD_BILLS}/${heldBillId}`, data);
       else await api.post(API_ENDPOINTS.HELD_BILLS, data);
@@ -1004,6 +1012,7 @@ const Billing: React.FC<BillingProps> = ({ special = false }) => {
         offer_name: i.offer_name ?? undefined,
         offer_type: i.offer_type ?? undefined,
         offer_value: i.offer_value != null ? Number(i.offer_value) : undefined,
+        rate: special && i.rate != null ? Number(i.rate) : undefined,
         tax_amount: 0,
         line_total: 0,
         stock_quantity: Infinity,
@@ -1039,6 +1048,46 @@ const Billing: React.FC<BillingProps> = ({ special = false }) => {
       toast.error(err.response?.data?.detail || 'Could not discard the bill');
     }
     loadHeldBills();
+  };
+
+  // Special Sale: print what to pick and pack, with shelf locations; nothing is sold or saved
+  const printPicking = async () => {
+    if (cartItems.length === 0 || printingPick) return;
+    setPrintingPick(true);
+    try {
+      const productIds = Array.from(new Set(cartItems.map(i => i.product_id)));
+      const [store, ...products] = await Promise.all([
+        api.get(API_ENDPOINTS.SETTINGS_STORE).catch(() => ({ data: {} as any })),
+        ...productIds.map(id => api.get(`${API_ENDPOINTS.PRODUCTS}/${id}`).catch(() => ({ data: null as any }))),
+      ]);
+      const locationsOf: Record<number, string[]> = {};
+      products.forEach((res, idx) => {
+        const locs: any[] = res.data?.locations || [];
+        const rank = (l: any) => (l.role === 'display' ? 0 : 1) * 2 + (l.is_primary ? 0 : 1);
+        locationsOf[productIds[idx]] = [...locs].sort((a, b) => rank(a) - rank(b)).map(l =>
+          `${l.role === 'display' ? 'Shelf' : 'Store'} ${l.location_code || ''}${l.floor ? ` (${l.floor})` : ''}`.trim());
+      });
+      printPickingList({
+        store_name: store.data.store_name || user?.tenant_name || 'Store',
+        customer_name: customerName.trim() || undefined,
+        customer_phone: customerPhone || undefined,
+        prepared_by: user?.full_name || user?.username,
+        lines: cartItems.map(i => ({
+          product_name: i.product_name,
+          barcode: i.barcode || undefined,
+          quantity: i.quantity,
+          unit_type: i.unit_type,
+          is_loose: i.is_loose,
+          mrp: i.mrp,
+          batch_mrp: !!i.batch_id,
+          locations: locationsOf[i.product_id] || [],
+        })),
+      });
+    } catch {
+      toast.error('Could not print the picking list');
+    } finally {
+      setPrintingPick(false);
+    }
   };
 
   const handleCheckout = async () => {
@@ -1173,10 +1222,9 @@ const Billing: React.FC<BillingProps> = ({ special = false }) => {
     if (heldOpen || batchPick || weighProduct || shiftDialogOpen || receiveOpen || confirming.current) return;
     const actions: Record<string, () => void> = {
       F2: () => { searchRef.current?.focus(); searchRef.current?.select(); },
-      ...(special ? {} : {
-        F4: () => { if (!holding) holdBill(); },
-        F7: openHeldBills,
-      }),
+      ...(special ? { F6: printPicking } : {}),
+      F4: () => { if (!holding) holdBill(); },
+      F7: openHeldBills,
       F8: clearBill,
       F9: handleCheckout,
     };
@@ -1214,7 +1262,7 @@ const Billing: React.FC<BillingProps> = ({ special = false }) => {
             <Tooltip
               title={
                 <Box sx={{ py: 0.5 }}>
-                  {SHORTCUTS.filter((s) => !special || !['F4', 'F7'].includes(s.key)).map((s) => (
+                  {SHORTCUTS.filter((s) => special || s.key !== 'F6').map((s) => (
                     <Box key={s.key} sx={{ display: 'flex', justifyContent: 'space-between', gap: 3 }}>
                       <span>{s.label}</span>
                       <b>{s.key}</b>
@@ -1512,13 +1560,13 @@ const Billing: React.FC<BillingProps> = ({ special = false }) => {
                 Checkout<Kbd>F9</Kbd>
               </Button>
               <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
-                {!special && (
-                  <>
-                    <ActionTile icon={<PauseCircleOutline />} label="Hold Bill" shortcut="F4"
-                      onClick={holdBill} disabled={itemCount === 0 || holding} />
-                    <ActionTile icon={<ReceiptLong />} label={`Held (${heldBills.length})`} shortcut="F7" onClick={openHeldBills} />
-                  </>
+                {special && (
+                  <ActionTile icon={<Print />} label="Picking List" shortcut="F6"
+                    onClick={printPicking} disabled={itemCount === 0 || printingPick} />
                 )}
+                <ActionTile icon={<PauseCircleOutline />} label="Hold Bill" shortcut="F4"
+                  onClick={holdBill} disabled={itemCount === 0 || holding} />
+                <ActionTile icon={<ReceiptLong />} label={`Held (${heldBills.length})`} shortcut="F7" onClick={openHeldBills} />
                 <ActionTile icon={<DeleteSweep />} label="Clear" shortcut="F8" color="error"
                   onClick={clearBill} disabled={itemCount === 0} />
               </Box>

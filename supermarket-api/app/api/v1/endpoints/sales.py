@@ -512,7 +512,8 @@ def create_sale(
 
     # A recalled held bill is done once it is sold
     if sale_data.held_bill_id:
-        held = held_bill_query(db, context).filter(HeldBill.id == sale_data.held_bill_id).first()
+        held = held_bill_query(db, context, sale_data.sale_type).filter(
+            HeldBill.id == sale_data.held_bill_id).first()
         if held:
             db.delete(held)
     db.commit()

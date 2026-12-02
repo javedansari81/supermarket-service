@@ -1,7 +1,7 @@
 """
 Held (parked) bill schemas
 """
-from typing import Optional, List
+from typing import Optional, List, Literal
 from decimal import Decimal
 from pydantic import BaseModel, Field, field_validator
 from app.schemas.base import TimestampSchema
@@ -30,6 +30,8 @@ class HeldBillItem(BaseModel):
     offer_name: Optional[str] = Field(None, max_length=100)
     offer_type: Optional[str] = None
     offer_value: Optional[Decimal] = None
+    # Special Sale: rate agreed with the customer; checked again at checkout
+    rate: Optional[Decimal] = Field(None, gt=0)
     line_total: Decimal = Decimal("0")
 
 
@@ -41,6 +43,8 @@ class HeldBillCreate(BaseModel):
     customer_phone: Optional[str] = None
     # Coupon entered when held; checked again at checkout
     coupon_code: Optional[str] = Field(None, max_length=30)
+    # 'special' = held on the Special Sale screen (rates kept, no coupon)
+    sale_type: Literal["regular", "special"] = "regular"
 
     @field_validator("coupon_code")
     @classmethod
@@ -65,6 +69,7 @@ class HeldBillResponse(TimestampSchema):
     customer_name: Optional[str] = None
     customer_phone: Optional[str] = None
     coupon_code: Optional[str] = None
+    sale_type: str = "regular"
     items: List[HeldBillItem] = []
     item_count: int
     total_amount: Decimal

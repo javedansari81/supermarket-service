@@ -277,3 +277,57 @@ def test_credit_is_tenant_scoped(client, product, admin_headers, admin_b_headers
     assert client.get(f"{CREDIT}/customers/{sale['customer_id']}", headers=admin_b_headers).status_code == 404
     assert client.post(f"{CREDIT}/customers/{sale['customer_id']}/payments",
                        json={"mode": "cash", "amount": 10}, headers=admin_b_headers).status_code == 404
+
+
+# ---------- Held Special Sale bills ----------
+
+HELD = "/api/v1/held-bills"
+
+
+def held_special(product, rate=50, **extra):
+    return {"items": [{"product_id": product.id, "product_name": product.product_name, "quantity": 10,
+                       "unit_price": 55, "rate": rate, "line_total": rate * 10}],
+            "sale_type": "special", **extra}
+
+
+def test_hold_special_bill_keeps_rate(client, seed, product, admin_headers, cashier_headers,
+                                      supervisor_headers):
+    # Needs Special Sale access
+    assert client.post(HELD, json=held_special(product), headers=cashier_headers).status_code == 403
+    assert client.get(HELD, params={"sale_type": "special"}, headers=cashier_headers).status_code == 403
+
+    res = client.post(HELD, json=held_special(product, label="Sharma wedding"), headers=admin_headers)
+    assert res.status_code == 201, res.text
+    held = res.json()
+    assert held["sale_type"] == "special" and float(held["items"][0]["rate"]) == 50
+
+    # Kept apart from regular held bills
+    assert client.get(HELD, headers=admin_headers).json()["total"] == 0
+    # Shared by everyone with access, including a cashier the admin allows
+    allow_special(client, seed, admin_headers)
+    listed = client.get(HELD, params={"sale_type": "special"}, headers=cashier_headers).json()
+    assert [h["id"] for h in listed["items"]] == [held["id"]]
+    # A supervisor without access cannot open it
+    assert client.get(f"{HELD}/{held['id']}", headers=supervisor_headers).status_code == 404
+
+    # Completing the sale from it removes it
+    sale = special(client, product, cashier_headers, rate=50, held_bill_id=held["id"])
+    assert sale.status_code == 201
+    assert client.get(HELD, params={"sale_type": "special"}, headers=cashier_headers).json()["total"] == 0
+
+
+def test_held_bill_rules(client, product, admin_headers):
+    regular_with_rate = held_special(product)
+    regular_with_rate["sale_type"] = "regular"
+    assert client.post(HELD, json=regular_with_rate, headers=admin_headers).status_code == 400
+    assert client.post(HELD, json=held_special(product, coupon_code="DIWALI"),
+                       headers=admin_headers).status_code == 400
+    held = client.post(HELD, json=held_special(product), headers=admin_headers).json()
+    moved = held_special(product)
+    moved["sale_type"] = "regular"
+    moved["items"][0].pop("rate")
+    assert client.put(f"{HELD}/{held['id']}", json=moved, headers=admin_headers).status_code == 400
+    # A regular sale cannot consume a special held bill
+    body = {"items": [{"product_id": product.id, "quantity": 1}], "held_bill_id": held["id"]}
+    assert client.post(SALES, json=body, headers=admin_headers).status_code == 201
+    assert client.get(f"{HELD}/{held['id']}", headers=admin_headers).status_code == 200
