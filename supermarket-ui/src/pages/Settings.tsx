@@ -37,6 +37,18 @@ interface OnlineSettings {
   enabled: boolean; delivery_charge: number; free_delivery_min: number; delivery_pincodes: string[];
 }
 
+// Own brands for own-packed products, typed comma-separated; the first is the default
+const splitBrands = (text: string) => {
+  const seen = new Set<string>();
+  return text.split(',').map((b) => b.trim().replace(/\s+/g, ' ')).filter((b) => {
+    const key = b.toLowerCase();
+    if (!b || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+const MAX_BRAND_LENGTH = 30;
+
 const PINCODE_REGEX = /^[1-9][0-9]{5}$/;
 const splitPincodes = (text: string) => text.split(/[\s,]+/).map((p) => p.trim()).filter(Boolean);
 
@@ -73,6 +85,9 @@ const Settings: React.FC = () => {
     enabled: false, delivery_charge: 30, free_delivery_min: 300, delivery_pincodes: [],
   });
   const [pincodeText, setPincodeText] = useState('');
+  const [ownBrandsText, setOwnBrandsText] = useState('MF');
+  const ownBrands = splitBrands(ownBrandsText);
+  const longBrand = ownBrands.find((b) => b.length > MAX_BRAND_LENGTH);
   const badPincodes = splitPincodes(pincodeText).filter((p) => !PINCODE_REGEX.test(p));
   const gstinError = !!storeSettings.gstin && !GSTIN_REGEX.test(storeSettings.gstin);
   const upiIdError = !!paymentSettings.upi_id.trim() && !UPI_ID_REGEX.test(paymentSettings.upi_id.trim());
@@ -90,13 +105,15 @@ const Settings: React.FC = () => {
   useEffect(() => {
     const fetchSettings = async () => {
       try {
-        const [store, billing, loyalty, online, payment] = await Promise.all([
+        const [store, billing, loyalty, online, payment, products] = await Promise.all([
           api.get(API_ENDPOINTS.SETTINGS_STORE),
           api.get(API_ENDPOINTS.SETTINGS_BILLING),
           api.get(API_ENDPOINTS.SETTINGS_LOYALTY),
           api.get<OnlineSettings>(API_ENDPOINTS.SETTINGS_ONLINE),
           api.get<PaymentSettings>(API_ENDPOINTS.SETTINGS_PAYMENT),
+          api.get<{ own_brands: string[] }>(API_ENDPOINTS.SETTINGS_PRODUCTS),
         ]);
+        if (products.data) setOwnBrandsText(products.data.own_brands.join(', '));
         if (payment.data) setPaymentSettings(payment.data);
         if (online.data) {
           setOnlineSettings({ ...online.data, delivery_charge: Number(online.data.delivery_charge),
@@ -191,6 +208,22 @@ const Settings: React.FC = () => {
     finally { setLoading(false); }
   };
 
+  const saveProductSettings = async () => {
+    if (!ownBrands.length) { toast.error('Add at least one own brand'); return; }
+    if (longBrand) { toast.error(`Brand "${longBrand}" is longer than ${MAX_BRAND_LENGTH} characters`); return; }
+    setLoading(true);
+    try {
+      const response = await api.put<{ own_brands: string[] }>(API_ENDPOINTS.SETTINGS_PRODUCTS,
+        { own_brands: ownBrands });
+      setOwnBrandsText(response.data.own_brands.join(', '));
+      toast.success('Product settings saved');
+    } catch (error: any) {
+      const detail = error.response?.data?.detail;
+      toast.error(Array.isArray(detail) ? detail[0]?.msg : detail || 'Failed to save settings');
+    }
+    finally { setLoading(false); }
+  };
+
   const saveLoyaltySettings = async () => {
     setLoading(true);
     try {
@@ -217,6 +250,7 @@ const Settings: React.FC = () => {
           <Tab label="Loyalty Points" />
           <Tab label="Online Ordering" />
           <Tab label="Payments" />
+          <Tab label="Products" />
         </Tabs>
       {tab === 0 && (
           <CardContent sx={{ p: 3 }}>
@@ -473,6 +507,38 @@ const Settings: React.FC = () => {
                 ))}
               <Grid size={12} sx={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <Button variant="contained" startIcon={<Save />} onClick={savePaymentSettings} disabled={loading}>
+                  Save Settings
+                </Button>
+              </Grid>
+            </Grid>
+          </CardContent>
+      )}
+      {tab === 5 && (
+          <CardContent sx={{ p: 3 }}>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+              Brand names for products the store packs itself. The brand is added to the end of the
+              product name, e.g. Toor Dal 1 kg {ownBrands[0] || 'MF'}.
+            </Typography>
+            <Grid container spacing={3}>
+              <Grid size={12}>
+                <TextField fullWidth label="Own brands" value={ownBrandsText}
+                  placeholder="e.g. MF, Ghar Ka" error={!ownBrands.length || !!longBrand}
+                  helperText={!ownBrands.length ? 'Add at least one brand'
+                    : longBrand ? `"${longBrand}" is longer than ${MAX_BRAND_LENGTH} characters`
+                    : 'Separate brands with commas. The first one is the default for new own-packed products; '
+                      + 'others can be picked in the product form. Existing products keep their brand.'}
+                  onChange={(e) => setOwnBrandsText(e.target.value)} />
+              </Grid>
+              {ownBrands.length > 0 && (
+                <Grid size={12}>
+                  <Typography variant="body2" color="text.secondary">
+                    Default: <b>{ownBrands[0]}</b>
+                    {ownBrands.length > 1 && <> · Also available: {ownBrands.slice(1).join(', ')}</>}
+                  </Typography>
+                </Grid>
+              )}
+              <Grid size={12} sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Button variant="contained" startIcon={<Save />} onClick={saveProductSettings} disabled={loading}>
                   Save Settings
                 </Button>
               </Grid>

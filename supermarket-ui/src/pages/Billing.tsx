@@ -1255,10 +1255,12 @@ const Billing: React.FC<BillingProps> = ({ special = false }) => {
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <ShiftControl onChange={(shift, required) => setShiftMissing(required && !shift)}
               onDialogOpenChange={setShiftDialogOpen} />
-            <Button size="small" variant="outlined" startIcon={<AccountBalanceWallet />}
-              onClick={() => setReceiveOpen(true)}>
-              Receive Due
-            </Button>
+            {special && (
+              <Button size="small" variant="outlined" startIcon={<AccountBalanceWallet />}
+                onClick={() => setReceiveOpen(true)}>
+                Receive Due
+              </Button>
+            )}
             <Tooltip
               title={
                 <Box sx={{ py: 0.5 }}>

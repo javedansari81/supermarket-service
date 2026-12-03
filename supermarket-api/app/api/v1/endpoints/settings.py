@@ -11,6 +11,7 @@ from app.core.loyalty import get_loyalty_settings, loyalty_settings_values
 from app.core.online_orders import (DELIVERY_CHARGE_KEY, DELIVERY_PINCODES_KEY,
                                     FREE_DELIVERY_MIN_KEY, delivery_pincodes, delivery_settings)
 from app.core import encryption
+from app.core.own_brands import DEFAULT_OWN_BRAND, OWN_BRANDS_KEY, get_own_brands
 from app.core.upi import qr_png_base64, upi_uri
 from app.models.audit_log import AuditLog
 from app.models.tenant_payment_settings import TenantPaymentSettings
@@ -18,7 +19,7 @@ from app.models.tenant_setting import TenantSetting
 from app.models.tenant import Tenant
 from app.schemas.settings import (
     SettingCreate, SettingUpdate, SettingResponse,
-    SettingsListResponse, StoreSettings, BillingSettings, LoyaltySettings, OnlineSettings,
+    SettingsListResponse, StoreSettings, BillingSettings, LoyaltySettings, OnlineSettings, ProductSettings,
     UpiQrResponse, PaymentSettingsUpdate, PaymentSettingsResponse, state_code_for
 )
 from app.api.deps import (ONLINE_ORDERING_KEY, get_current_admin_user, get_tenant_context,
@@ -60,6 +61,8 @@ DEFAULT_SETTINGS = {
     "low_stock_threshold": {"value": "10", "category": "inventory", "description": "Low stock warning threshold"},
     "repack_wastage_percent": {"value": "0.5", "category": "inventory",
                                "description": "Recommended wastage when packing loose stock (% of packed weight)"},
+    OWN_BRANDS_KEY: {"value": DEFAULT_OWN_BRAND, "category": "inventory",
+                     "description": "Own brands for own-packed products (comma-separated, first is the default)"},
     "barcode_prefix": {"value": "", "category": "barcode", "description": "Barcode prefix"},
 }
 
@@ -372,6 +375,37 @@ def update_loyalty(
                  "setting", old_value=old_value, new_value=new_value)
     db.commit()
     return get_loyalty_settings(db, context.tenant_id)
+
+
+@router.get("/products", response_model=ProductSettings)
+def get_product_settings(
+    db: Session = Depends(get_db),
+    context: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Get product settings (own brands for own-packed products)
+    """
+    return ProductSettings(own_brands=get_own_brands(db, context.tenant_id))
+
+
+@router.put("/products", response_model=ProductSettings)
+def update_product_settings(
+    product_settings: ProductSettings,
+    request: Request,
+    db: Session = Depends(get_db),
+    context: TenantContext = Depends(get_tenant_context),
+    current_user = Depends(get_current_admin_user)
+):
+    """
+    Update product settings (admin only). Existing products keep their brand.
+    """
+    old_value = {OWN_BRANDS_KEY: ",".join(get_own_brands(db, context.tenant_id))}
+    new_value = {OWN_BRANDS_KEY: ",".join(product_settings.own_brands)}
+    upsert_settings(db, context.tenant_id, new_value)
+    record_audit(db, request, context.tenant_id, context.user_id, AuditLog.ACTION_UPDATE,
+                 "setting", old_value=old_value, new_value=new_value)
+    db.commit()
+    return ProductSettings(own_brands=get_own_brands(db, context.tenant_id))
 
 
 def build_online_settings(db: Session, tenant_id: int) -> OnlineSettings:

@@ -147,6 +147,44 @@ def test_own_packed_naming(client, admin_headers):
     assert (res["product_name"], res["brand"]) == ("Toor Dal 1 kg MF", "MF")
 
 
+def test_configurable_own_brands(client, admin_headers, cashier_headers, admin_b_headers):
+    SET = "/api/v1/settings/products"
+    assert client.get(SET, headers=cashier_headers).json() == {"own_brands": ["MF"]}
+    post = lambda **kw: client.post(URL, json=payload(product_name=None, product_type="own_packed",
+                                                      net_quantity=1, net_unit="kg", **kw),
+                                    headers=admin_headers).json()
+    old = post(item_name="Toor Dal")
+    assert client.put(SET, json={"own_brands": ["Ghar Ka", " mf ", "MF", ""]},
+                      headers=cashier_headers).status_code == 403
+    res = client.put(SET, json={"own_brands": ["Ghar  Ka", " MF ", "mf", ""]}, headers=admin_headers)
+    assert res.status_code == 200 and res.json() == {"own_brands": ["Ghar Ka", "MF"]}
+    assert client.put(SET, json={"own_brands": [" "]}, headers=admin_headers).status_code == 422
+    assert client.put(SET, json={"own_brands": ["A,B"]}, headers=admin_headers).status_code == 422
+    # The first brand is the default; another own brand can be picked (any case)
+    new = post(item_name="Moong Dal")
+    assert (new["product_name"], new["brand"]) == ("Moong Dal 1 kg Ghar Ka", "Ghar Ka")
+    picked = post(item_name="Chana Dal", brand="mf")
+    assert (picked["product_name"], picked["brand"]) == ("Chana Dal 1 kg MF", "MF")
+    # A brand that is not an own brand falls back to the default
+    assert post(item_name="Rice", brand="Tata")["brand"] == "Ghar Ka"
+    put = lambda pid, body: client.put(f"{URL}/{pid}", json=body, headers=admin_headers).json()
+    # Products made before keep their brand; switching brand regenerates the name
+    assert put(old["id"], {"net_quantity": 2})["product_name"] == "Toor Dal 2 kg MF"
+    assert put(old["id"], {"brand": "ghar ka"})["product_name"] == "Toor Dal 2 kg Ghar Ka"
+    client.put(SET, json={"own_brands": ["Ghar Ka"]}, headers=admin_headers)
+    # A removed brand stays on its products until changed
+    assert put(picked["id"], {"net_quantity": 2})["product_name"] == "Chana Dal 2 kg MF"
+    # Item names typed with an own brand are stripped
+    typed = client.post(URL, json=payload(product_type="own_packed", product_name="Ghar Ka Urad Dal (Ghar Ka)"),
+                        headers=admin_headers).json()
+    assert (typed["item_name"], typed["product_name"]) == ("Urad Dal", "Urad Dal Ghar Ka")
+    # To manufacturer: the own brand is cleared
+    res = put(new["id"], {"product_type": "manufacturer", "barcode": "8905555555555"})
+    assert (res["product_name"], res["brand"]) == ("Moong Dal 1 kg", None)
+    # Other stores are not affected
+    assert client.get(SET, headers=admin_b_headers).json() == {"own_brands": ["MF"]}
+
+
 def test_display_name_from_item_name(client, admin_headers):
     post = lambda **kw: client.post(URL, json=payload(product_name=None, **kw),
                                     headers=admin_headers).json()

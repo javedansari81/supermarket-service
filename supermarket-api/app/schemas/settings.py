@@ -5,6 +5,7 @@ import re
 from decimal import Decimal
 from typing import Optional, List, Annotated
 from pydantic import BaseModel, Field, field_validator
+from app.core.own_brands import DEFAULT_OWN_BRAND, MAX_BRAND_LENGTH, MAX_OWN_BRANDS, unique_brands
 from app.core.upi import UPI_ID_PATTERN
 
 GSTIN_PATTERN = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
@@ -182,6 +183,27 @@ class PaymentSettingsResponse(BaseModel):
     razorpay_webhook_secret_set: bool = False
     # The server can save gateway secrets (PAYMENT_ENCRYPTION_KEY is set)
     encryption_configured: bool = False
+
+
+class ProductSettings(BaseModel):
+    """Own brands for own-packed products; the first is the default for new ones.
+    Products keep their brand when it is renamed or removed here."""
+    own_brands: List[str] = Field(default_factory=lambda: [DEFAULT_OWN_BRAND])
+
+    @field_validator("own_brands")
+    @classmethod
+    def validate_own_brands(cls, v: List[str]) -> List[str]:
+        brands = unique_brands(v)
+        if not brands:
+            raise ValueError("Add at least one own brand")
+        if len(brands) > MAX_OWN_BRANDS:
+            raise ValueError(f"At most {MAX_OWN_BRANDS} own brands")
+        for brand in brands:
+            if len(brand) > MAX_BRAND_LENGTH:
+                raise ValueError(f"Brand '{brand}' is longer than {MAX_BRAND_LENGTH} characters")
+            if "," in brand:
+                raise ValueError("A brand name cannot contain a comma")
+        return brands
 
 
 class LoyaltySettings(BaseModel):

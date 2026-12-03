@@ -18,8 +18,9 @@ from app.core.batches import (
     generate_instore_barcode, sync_batches, lock_product_stock, uses_batches, fefo_key,
     get_product_batch,
     scale_barcode, is_scale_barcode, parse_scale_barcode, scale_quantity,
-    display_product_name, base_product_name, capitalize_words, next_plu_code, STORE_BRAND
+    display_product_name, base_product_name, capitalize_words, next_plu_code
 )
+from app.core.own_brands import get_own_brands, match_brand, resolve_own_brand
 from app.core.clearance import ClearanceResolver, today_ist
 from app.core.offers import OfferResolver
 from app.models.audit_log import AuditLog
@@ -206,7 +207,7 @@ def ensure_type_rules(product_type: str, unit_type: Optional[str], barcode: Opti
                             detail="Enter the barcode printed on the manufacturer's pack")
 
 
-def resolve_names(data: dict) -> dict:
+def resolve_names(data: dict, own_brands: List[str] = ()) -> dict:
     """item_name with product_name = display name set by hand; item_name alone = generated name;
     product_name alone (older clients) is taken as the item name"""
     item_name = capitalize_words((data.pop("item_name", None) or "").strip())
@@ -215,25 +216,29 @@ def resolve_names(data: dict) -> dict:
         return {"item_name": item_name, "product_name": product_name or None,
                 "name_is_custom": bool(product_name)}
     if product_name:
-        return {"item_name": capitalize_words(base_product_name(product_name) or product_name),
+        return {"item_name": capitalize_words(base_product_name(product_name, own_brands) or product_name),
                 "product_name": None, "name_is_custom": False}
     return {}
 
 
-def apply_naming(product: Product, previous_type: Optional[str] = None):
-    """Loose: no brand. Own packed: brand MF. Display name = item name + pack size + brand
-    (MF for own packed, 'Loose' for loose) unless it was set by hand."""
+def apply_naming(product: Product, own_brands: List[str], previous_type: Optional[str] = None,
+                 previous_brand: Optional[str] = None):
+    """Loose: no brand. Own packed: one of the store's own brands (Settings > Products; the
+    first is the default). Display name = item name + pack size + brand ('Loose' for loose)
+    unless it was set by hand."""
+    was_own_packed = previous_type == Product.TYPE_OWN_PACKED
     if product.product_type == Product.TYPE_LOOSE:
         product.brand = None
     elif product.product_type == Product.TYPE_OWN_PACKED:
-        product.brand = STORE_BRAND
-    elif previous_type and previous_type != Product.TYPE_MANUFACTURER \
-            and (product.brand or "").strip().upper() == STORE_BRAND:
+        product.brand = resolve_own_brand(product.brand, own_brands,
+                                          previous_brand if was_own_packed else None)
+    elif previous_type and previous_type != Product.TYPE_MANUFACTURER and product.brand             and (match_brand(product.brand, own_brands)
+                 or (was_own_packed and product.brand.strip().lower() == (previous_brand or "").strip().lower())):
         product.brand = None
     elif product.brand:
         product.brand = capitalize_words(product.brand.strip()) or None
     if not product.item_name:
-        product.item_name = base_product_name(product.product_name or "") or product.product_name
+        product.item_name = base_product_name(product.product_name or "", own_brands) or product.product_name
     if not (product.name_is_custom and product.product_name):
         product.name_is_custom = False
         product.product_name = display_product_name(
@@ -241,12 +246,13 @@ def apply_naming(product: Product, previous_type: Optional[str] = None):
             product.net_unit, product.brand) or product.item_name
 
 
-def apply_type_codes(db: Session, product: Product, previous_type: Optional[str] = None,
+def apply_type_codes(db: Session, product: Product, own_brands: List[str],
+                     previous_type: Optional[str] = None, previous_brand: Optional[str] = None,
                      allow_missing_barcode: bool = False):
     """Loose: auto item number (PLU) and 21 scale barcode.
     Others: no PLU, and an in-store barcode when none is set
     (a manufacturer item keeps an empty barcode when allow_missing_barcode)."""
-    apply_naming(product, previous_type)
+    apply_naming(product, own_brands, previous_type, previous_brand)
     if product.product_type == Product.TYPE_LOOSE:
         if not product.plu_code:
             product.plu_code = next_plu_code(db, product.tenant_id)
@@ -498,6 +504,7 @@ def import_products(
         ).filter(Product.tenant_id == context.tenant_id).all()
     }
     file_names: dict = {}
+    own_brands = get_own_brands(db, context.tenant_id)
 
     created = 0
     issues = []
@@ -517,7 +524,7 @@ def import_products(
             continue
 
         product_type = product_data.product_type
-        name_key = (import_display_name(product_data).lower(), product_type)
+        name_key = (import_display_name(product_data, own_brands).lower(), product_type)
         if name_key in file_names:
             report("skipped", f"Duplicate of row {file_names[name_key]} (same name and type)")
             continue
@@ -527,7 +534,8 @@ def import_products(
 
         savepoint = db.begin_nested()
         try:
-            product = build_product(db, request, context, product_data, allow_missing_barcode=True)
+            product = build_product(db, request, context, product_data, allow_missing_barcode=True,
+                                    own_brands=own_brands)
             savepoint.commit()
         except HTTPException as exc:
             savepoint.rollback()
@@ -658,7 +666,8 @@ def create_product(
 
 
 def build_product(db: Session, request: Optional[Request], context: TenantContext,
-                  product_data: ProductCreate, allow_missing_barcode: bool = False) -> Product:
+                  product_data: ProductCreate, allow_missing_barcode: bool = False,
+                  own_brands: Optional[List[str]] = None) -> Product:
     """Validate and add a new product with its audit entry; the caller commits"""
     product_data.product_no = (product_data.product_no or "").strip() or None
     product_data.barcode = (product_data.barcode or "").strip() or None
@@ -694,19 +703,20 @@ def build_product(db: Session, request: Optional[Request], context: TenantContex
         if existing_barcode or barcode_used_by_batch(db, context.tenant_id, product_data.barcode):
             raise HTTPException(status_code=400, detail="Barcode already exists")
 
+    own_brands = own_brands or get_own_brands(db, context.tenant_id)
     data = product_data.model_dump(exclude={"locations"})
-    data.update(resolve_names(data))
+    data.update(resolve_names(data, own_brands))
     product = Product(
         tenant_id=context.tenant_id,
         **data,
         created_by=context.user_id
     )
-    apply_naming(product)
+    apply_naming(product, own_brands)
     apply_gst_item(product, gst_item, fill_tax="tax_percent" not in product_data.model_fields_set)
 
     db.add(product)
     db.flush()
-    apply_type_codes(db, product, allow_missing_barcode=allow_missing_barcode)
+    apply_type_codes(db, product, own_brands, allow_missing_barcode=allow_missing_barcode)
     if product_data.locations:
         apply_product_locations(db, product, product_data.locations)
     sync_batches(db, product)
@@ -751,7 +761,8 @@ def update_product(
         update_data.pop("barcode")
     if update_data.get("sell_online", False) is None:
         update_data.pop("sell_online")
-    update_data.update(resolve_names(update_data))
+    own_brands = get_own_brands(db, context.tenant_id)
+    update_data.update(resolve_names(update_data, own_brands))
 
     mrp = update_data.get("mrp", product.mrp)
     selling_price = update_data.get("selling_price", product.selling_price)
@@ -794,6 +805,7 @@ def update_product(
     old_value = product_snapshot(product)
     was_loose = bool(product.is_loose)
     previous_type = product.product_type
+    previous_brand = product.brand
     if "expiry_date" in update_data and update_data["expiry_date"] != product.expiry_date \
             and uses_batches(product):
         # The product's expiry is for stock received next; stock on hand keeps its batch expiry
@@ -802,7 +814,8 @@ def update_product(
         setattr(product, field, value)
     apply_gst_item(product, gst_item, fill_hsn=gst_item_changed and "hsn_code" not in update_data,
                    fill_tax=gst_item_changed and "tax_percent" not in update_data)
-    apply_type_codes(db, product, previous_type, allow_missing_barcode=keep_missing_barcode)
+    apply_type_codes(db, product, own_brands, previous_type, previous_brand,
+                     allow_missing_barcode=keep_missing_barcode)
     if product_data.locations is not None:
         apply_product_locations(db, product, product_data.locations)
 

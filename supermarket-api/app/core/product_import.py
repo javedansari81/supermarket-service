@@ -14,7 +14,8 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 from pydantic import ValidationError
 
-from app.core.batches import capitalize_words, display_product_name, STORE_BRAND
+from app.core.batches import capitalize_words, display_product_name
+from app.core.own_brands import resolve_own_brand
 from app.models.product import Product
 
 MAX_IMPORT_ROWS = 5000
@@ -26,7 +27,7 @@ IMPORT_REORDER_LEVEL = Decimal("10")
 COLUMNS = [
     ("item_name", "Item Name", True, "Name without size or brand, e.g. Salt", ("item", "name")),
     ("product_type", "Product Type", True, "Manufacturer, Own packed or Loose (sold per kg)", ("type",)),
-    ("brand", "Brand", False, "Manufacturer items only (Own packed get MF, Loose none)", ()),
+    ("brand", "Brand", False, "Maker's brand. Own packed: a store own brand (blank = default). Loose: none", ()),
     ("net_quantity", "Pack Size", False, "Quantity in the pack, e.g. 1 or 500", ("net quantity",)),
     ("net_unit", "Pack Unit", False, "g, kg, ml, L, pcs or pages", ("net unit",)),
     ("hsn_code", "HSN Code", False, "HSN code", ("hsn",)),
@@ -128,12 +129,12 @@ def map_headers(headers: List[Any]) -> Dict[str, int]:
     return columns
 
 
-def import_display_name(product_data) -> str:
+def import_display_name(product_data, own_brands: List[str]) -> str:
     """Display name the product will get; mirrors apply_naming for a new product"""
     product_type = product_data.product_type
     item_name = capitalize_words((product_data.item_name or "").strip())
     if product_type == Product.TYPE_OWN_PACKED:
-        brand = STORE_BRAND
+        brand = resolve_own_brand(product_data.brand, own_brands)
     elif product_type == Product.TYPE_LOOSE:
         brand = None
     else:

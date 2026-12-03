@@ -42,7 +42,8 @@ const TYPE_META: Record<ProductType, {
     description: 'Sold by weight - the scale prints the label' },
 };
 const SCALE_NAME_LIMIT = 24;
-const STORE_BRAND = 'MF';
+// Default own brand; the store's own brands come from Settings > Products
+const DEFAULT_OWN_BRAND = 'MF';
 
 const typeOf = (p: Product): ProductType => p.product_type ?? (p.is_loose ? 'loose' : 'own_packed');
 
@@ -53,9 +54,16 @@ const UNIT_WORDS = new Set(['g', 'gm', 'gms', 'kg', 'kgs', 'ml', 'l', 'ltr', 'pc
 const capitalizeWords = (text: string) => text.replace(/\S+/g, (w) =>
   w !== w.toLowerCase() || UNIT_WORDS.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1));
 
-const baseName = (name: string) => name.trim()
-  .replace(/^MF\s+/i, '')
-  .replace(/[\s-]*\(?\s*(loose|MF)\s*\)?\s*$/i, '').trim();
+const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const sameBrand = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+// Mirrors base_product_name in the API: strips 'Loose' and the own brands (MF always)
+const baseName = (name: string, brands: string[] = []) => {
+  const words = [DEFAULT_OWN_BRAND, ...brands].filter(Boolean).map(escapeRegex).join('|');
+  return name.trim()
+    .replace(new RegExp(`^(${words})\\s+`, 'i'), '')
+    .replace(new RegExp(`[\\s-]*\\(?\\s*(loose|${words})\\s*\\)?\\s*$`, 'i'), '').trim();
+};
 
 const looseName = (name: string) => {
   const base = baseName(name);
@@ -71,8 +79,9 @@ const packSizeLabel = (quantity: string, unit: NetUnit | '') => {
 // Mirrors display_product_name in the API: brand last, a single piece shows no size
 const autoName = (type: ProductType | '', item: string, quantity: string, unit: NetUnit | '', brand: string) => {
   if (type === 'loose') return looseName(item);
-  const last = type === 'own_packed' ? STORE_BRAND : brand.trim();
-  return [baseName(item), packSizeLabel(quantity, unit), last].filter(Boolean).join(' ');
+  const last = type === 'own_packed' ? brand.trim() || DEFAULT_OWN_BRAND : brand.trim();
+  const base = type === 'own_packed' ? baseName(item, [last]) : baseName(item);
+  return [base, packSizeLabel(quantity, unit), last].filter(Boolean).join(' ');
 };
 
 interface FormLocation { location_id: string; is_primary: boolean; }
@@ -163,6 +172,7 @@ const Products: React.FC = () => {
   const [importBusy, setImportBusy] = useState(false);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [ownBrands, setOwnBrands] = useState<string[]>([DEFAULT_OWN_BRAND]);
 
   const fetchProducts = useCallback(async () => {
     setLoading(true);
@@ -214,13 +224,22 @@ const Products: React.FC = () => {
   };
 
   useEffect(() => { fetchProducts(); }, [fetchProducts]);
-  useEffect(() => { fetchCategories(); fetchGstItems(); fetchActiveLocations(); }, []);
+  const fetchOwnBrands = async () => {
+    try {
+      const response = await api.get<{ own_brands: string[] }>(API_ENDPOINTS.SETTINGS_PRODUCTS);
+      if (response.data.own_brands?.length) setOwnBrands(response.data.own_brands);
+    } catch (error) {
+      console.error('Failed to fetch own brands');
+    }
+  };
+
+  useEffect(() => { fetchCategories(); fetchGstItems(); fetchActiveLocations(); fetchOwnBrands(); }, []);
 
   const handleOpenDialog = (product?: Product) => {
     if (product) {
       setEditProduct(product);
       setFormData({
-        item_name: product.item_name || baseName(product.product_name), product_name: product.product_name,
+        item_name: product.item_name || baseName(product.product_name, ownBrands), product_name: product.product_name,
         name_edited: !!product.name_is_custom, brand: product.brand || '', barcode: product.barcode || '',
         hsn_code: product.hsn_code || '', gst_item_id: product.gst_item_id?.toString() || '',
         category_id: product.category_id?.toString() || '', mrp: product.mrp?.toString() || '',
@@ -246,6 +265,13 @@ const Products: React.FC = () => {
   const isLoose = formData.product_type === 'loose';
   const isOwnPacked = formData.product_type === 'own_packed';
   const isManufacturer = formData.product_type === 'manufacturer';
+  const defaultOwnBrand = ownBrands[0] || DEFAULT_OWN_BRAND;
+  const isOwnBrand = (brand: string) => ownBrands.some((b) => sameBrand(b, brand));
+  // Brand the product being edited had as own packed (kept even if removed from settings)
+  const savedOwnBrand = editProduct && typeOf(editProduct) === 'own_packed' ? editProduct.brand || '' : '';
+  const ownBrandOptions = savedOwnBrand && !isOwnBrand(savedOwnBrand) ? [...ownBrands, savedOwnBrand] : ownBrands;
+  const ownBrandFor = (brand: string) => ownBrands.find((b) => sameBrand(b, brand))
+    || (savedOwnBrand && sameBrand(savedOwnBrand, brand) ? savedOwnBrand : defaultOwnBrand);
   const displayName = formData.name_edited ? formData.product_name
     : autoName(formData.product_type, capitalizeWords(formData.item_name), formData.net_quantity, formData.net_unit,
       capitalizeWords(formData.brand));
@@ -277,9 +303,10 @@ const Products: React.FC = () => {
       ...formData, product_type: type,
       ...(looseChanged ? { unit_type: toLoose ? 'kg' : PACKED_UNIT, barcode: '' } : {}),
       ...(toLoose ? { brand: '', mrp: '' } : {}),
-      ...(type === 'own_packed' ? { brand: STORE_BRAND } : {}),
+      ...(type === 'own_packed' ? { brand: ownBrandFor(formData.brand || savedOwnBrand) } : {}),
       ...(toManufacturer ? {
-        brand: formData.brand.trim().toUpperCase() === STORE_BRAND ? '' : formData.brand,
+        brand: isOwnBrand(formData.brand) || (savedOwnBrand && sameBrand(savedOwnBrand, formData.brand))
+          ? '' : formData.brand,
       } : {}),
       ...(newRate !== null ? { tax_percent: newRate } : {})
     });
@@ -387,7 +414,7 @@ const Products: React.FC = () => {
     try {
       const data = {
         item_name: capitalizeWords(formData.item_name.trim()), product_name: customName || undefined,
-        brand: isLoose ? undefined : isOwnPacked ? STORE_BRAND : capitalizeWords(formData.brand.trim()) || undefined,
+        brand: isLoose ? undefined : isOwnPacked ? ownBrandFor(formData.brand) : capitalizeWords(formData.brand.trim()) || undefined,
         barcode: isLoose ? undefined : formData.barcode || undefined, hsn_code: formData.hsn_code || undefined,
         gst_item_id: formData.gst_item_id ? parseInt(formData.gst_item_id) : undefined,
         category_id: formData.category_id ? parseInt(formData.category_id) : undefined,
@@ -601,7 +628,7 @@ const Products: React.FC = () => {
             <Grid size={{ xs: 12, md: 6 }}>
               <TextField fullWidth label="Item Name" required value={formData.item_name}
                 placeholder={isLoose ? 'e.g. Sugar, Toor Dal, Basmati Rice' : isOwnPacked ? 'e.g. Toor Dal' : 'e.g. Salt, Maggi Noodles'}
-                helperText={isLoose ? 'Without "Loose"' : `Without size${isManufacturer ? ' or brand' : ' or "MF"'}`}
+                helperText={isLoose ? 'Without "Loose"' : 'Without size or brand'}
                 onBlur={() => setFormData({ ...formData, item_name: capitalizeWords(formData.item_name) })}
                 onChange={(e) => setFormData({ ...formData, item_name: e.target.value })} />
             </Grid>
@@ -612,7 +639,21 @@ const Products: React.FC = () => {
                   onChange={(e) => setFormData({ ...formData, brand: e.target.value })} />
               </Grid>
             )}
-            <Grid size={{ xs: 12, md: isManufacturer ? 3 : 6 }}>
+            {isOwnPacked && (
+              <Grid size={{ xs: 12, md: 3 }}>
+                <FormControl fullWidth>
+                  <InputLabel>Brand</InputLabel>
+                  <Select label="Brand" value={ownBrandFor(formData.brand)}
+                    onChange={(e) => setFormData({ ...formData, brand: e.target.value })}>
+                    {ownBrandOptions.map((b) => (
+                      <MenuItem key={b} value={b}>{b}{isOwnBrand(b) ? '' : ' (removed in settings)'}</MenuItem>
+                    ))}
+                  </Select>
+                  {isAdmin && <FormHelperText>Own brands are set in Settings &gt; Products</FormHelperText>}
+                </FormControl>
+              </Grid>
+            )}
+            <Grid size={{ xs: 12, md: isManufacturer || isOwnPacked ? 3 : 6 }}>
               <SearchableSelect label="Category" value={formData.category_id}
                 onChange={handleCategoryChange}
                 options={categories.map((c) => ({ value: c.id.toString(), label: c.category_name }))} />
@@ -631,7 +672,7 @@ const Products: React.FC = () => {
                   required={isManufacturer && !barcodeOptional}
                   helperText={isManufacturer
                     ? `Scan or type the barcode printed on the manufacturer's pack${barcodeOptional ? '. Imported without one; can be added later' : ''}`
-                    : 'Leave blank to generate a new MF barcode (print it from the Barcode page). To reuse MF labels already printed, scan one here'}
+                    : 'Leave blank to generate a new in-store barcode (print it from the Barcode page). To reuse labels already printed, scan one here'}
                   onChange={(e) => setFormData({ ...formData, barcode: e.target.value.trim() })} />
               </Grid>
             )}
@@ -702,7 +743,7 @@ const Products: React.FC = () => {
             {!isLoose && (
               <Grid size={{ xs: 12, md: 4 }}>
                 <TextField fullWidth label="MRP" type="number" value={formData.mrp}
-                  inputProps={{ step: 'any', min: 0 }} helperText={isOwnPacked ? 'Printed on the MF label' : 'As printed on pack'}
+                  inputProps={{ step: 'any', min: 0 }} helperText={isOwnPacked ? 'Printed on our label' : 'As printed on pack'}
                   InputProps={{ startAdornment: <InputAdornment position="start">₹</InputAdornment> }}
                   onChange={(e) => setFormData({ ...formData, mrp: e.target.value })} />
               </Grid>
@@ -760,7 +801,7 @@ const Products: React.FC = () => {
               <FormHelperText sx={{ mt: 0 }}>
                 {formData.sell_online
                   ? 'Shown in the online shop'
-                  : `Sold in store only${isLoose ? ', e.g. when its MF packs are sold online instead' : ''}`}
+                  : `Sold in store only${isLoose ? ', e.g. when its own packs are sold online instead' : ''}`}
               </FormHelperText>
             </Grid>
             <Grid size={12}><Divider>Store Locations</Divider></Grid>

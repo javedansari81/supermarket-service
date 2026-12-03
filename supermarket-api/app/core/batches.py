@@ -5,11 +5,12 @@ loose products keep only the product-level stock and price.
 import re
 from datetime import date
 from decimal import Decimal
-from typing import List, Optional, Tuple
+from typing import Iterable, List, Optional, Tuple
 from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.core.database import lock_sequence
+from app.core.own_brands import DEFAULT_OWN_BRAND
 from app.models.product import Product
 from app.models.product_batch import ProductBatch
 
@@ -55,9 +56,6 @@ def scale_quantity(weight: int, unit_type: Optional[str]) -> Decimal:
     return Decimal(weight) * SCALE_UNIT_FACTORS.get(unit_type or "kg", Decimal("0.001"))
 
 
-STORE_BRAND = "MF"
-
-
 UNIT_WORDS = {"g", "gm", "gms", "kg", "kgs", "ml", "l", "ltr", "pcs", "pages"}
 
 
@@ -72,11 +70,13 @@ def capitalize_words(text: str) -> str:
     return re.sub(r"\S+", cap, text)
 
 
-def base_product_name(name: str) -> str:
-    """Product name without the type suffix ('Loose' / 'MF') or a leading store brand"""
+def base_product_name(name: str, brands: Iterable[str] = ()) -> str:
+    """Product name without the type suffix ('Loose' / own brand, e.g. 'MF') or a leading
+    own brand. brands: the store's own brands (MF is always stripped)"""
+    words = "|".join(re.escape(b) for b in dict.fromkeys([DEFAULT_OWN_BRAND, *brands]) if b)
     base = name.strip()
-    base = re.sub(rf"^{STORE_BRAND}\s+", "", base, flags=re.IGNORECASE)
-    base = re.sub(rf"[\s-]*\(?\s*(loose|{STORE_BRAND})\s*\)?\s*$", "", base, flags=re.IGNORECASE)
+    base = re.sub(rf"^({words})\s+", "", base, flags=re.IGNORECASE)
+    base = re.sub(rf"[\s-]*\(?\s*(loose|{words})\s*\)?\s*$", "", base, flags=re.IGNORECASE)
     return base.strip()
 
 
@@ -99,13 +99,18 @@ def pack_size_label(net_quantity: Optional[Decimal], net_unit: Optional[str]) ->
 
 def display_product_name(product_type: str, item_name: str, net_quantity: Optional[Decimal] = None,
                          net_unit: Optional[str] = None, brand: Optional[str] = None) -> str:
-    """Display name built from its parts, brand last:
-    manufacturer 'Salt 1 kg Tata', own packed 'Toor Dal 1 kg MF', loose 'Toor Dal Loose'"""
-    base = base_product_name(item_name or "")
+    """Display name built from its parts, brand last: manufacturer 'Salt 1 kg Tata',
+    own packed 'Toor Dal 1 kg MF' (its own brand, MF when none), loose 'Toor Dal Loose'"""
+    brand = (brand or "").strip()
+    if product_type == Product.TYPE_OWN_PACKED:
+        brand = brand or DEFAULT_OWN_BRAND
+        base = base_product_name(item_name or "", (brand,))
+    else:
+        base = base_product_name(item_name or "")
     if product_type == Product.TYPE_LOOSE:
         return loose_product_name(base)
     size = pack_size_label(net_quantity, net_unit)
-    last = STORE_BRAND if product_type == Product.TYPE_OWN_PACKED else (brand or "").strip()
+    last = brand
     return " ".join(part for part in (base, size, last) if part)
 
 

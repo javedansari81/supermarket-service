@@ -187,10 +187,10 @@ Master catalog used by POS, purchases, inventory, and barcodes.
 | Type | Barcode | Brand | Name format | Example |
 |---|---|---|---|---|
 | **Manufacturer** | Maker's EAN printed on the pack (required; may be left empty on import) | Maker's brand | Item + Pack size + Brand | `Salt 1 kg Tata` |
-| **Own packed** | In-store barcode, auto-generated if blank | `MF` (set automatically) | Item + Pack size + `MF` | `Toor Dal 1 kg MF` |
+| **Own packed** | In-store barcode, auto-generated if blank | Store's own brand (default `MF`, see **Settings → Products**) | Item + Pack size + own brand | `Toor Dal 1 kg MF` |
 | **Loose** | Scale label: `21` + PLU (5) + weight in g/ml (5) + check digit | None | Item + `Loose`, no size | `Toor Dal Loose` |
 
-Type only the **Item Name** (e.g. `Salt`, without size or brand). The **Display Name** used on bills, labels and reports is generated from the item name, pack size and brand, and is updated whenever one of them or the product type changes. A pack size of `1 pcs` (a single item) is left out of the name; other piece counts are shown, e.g. `Eggs 6 pcs MF`. For own-packed items the brand is set to `MF`. For loose items, the PLU (scale item number) is assigned automatically from 1 upwards and the brand is cleared. Keep loose names short (24 characters or less) so they fit on the scale label.
+Type only the **Item Name** (e.g. `Salt`, without size or brand). The **Display Name** used on bills, labels and reports is generated from the item name, pack size and brand, and is updated whenever one of them or the product type changes. A pack size of `1 pcs` (a single item) is left out of the name; other piece counts are shown, e.g. `Eggs 6 pcs MF`. For own-packed items the brand is one of the store's own brands: the default one (first in **Settings → Products**, `MF` unless changed) is filled in, and another own brand can be picked from the **Brand** list. For loose items, the PLU (scale item number) is assigned automatically from 1 upwards and the brand is cleared. Keep loose names short (24 characters or less) so they fit on the scale label.
 
 The display name can be changed by hand if really needed; it then stops following the item name, pack size and brand until you click the reset button next to it. Products that existed before item names were introduced keep their old name as a hand-set name: check the item name and pack size, then click reset to switch to the generated name.
 
@@ -202,12 +202,12 @@ Turn off **Sell online** in the product form to sell a product in store only; it
 
 1. Click **Add Product**.
 2. Pick a **Product Type**: **Manufacturer**, **Own packed** or **Loose**. A short description of the type appears below the box, and the form opens with only the fields that apply to that type; **Save** stays disabled until a type is picked.
-3. Enter at least **Item Name**, and **Pack Size** / **Pack Unit** for manufacturer and own-packed items. Check the generated **Display Name**. Enter **Barcode** for manufacturer items. For own-packed items the barcode is optional: leave it blank to generate a new one (print it from **Barcode** → **Own Packed Labels**), or scan an MF label you already printed to reuse its barcode.
+3. Enter at least **Item Name**, and **Pack Size** / **Pack Unit** for manufacturer and own-packed items. Check the generated **Display Name**. Enter **Barcode** for manufacturer items. For own-packed items the barcode is optional: leave it blank to generate a new one (print it from **Barcode** → **Own Packed Labels**), or scan an own-packed label you already printed to reuse its barcode. Change the **Brand** if the item is packed under another own brand.
 4. Click **Save**.
 
 | Field | Manufacturer | Own packed | Loose |
 |---|---|---|---|
-| Brand | Yes | No (always `MF`) | No |
+| Brand | Yes | Picked from the own brands (default first) | No |
 | Barcode | Required | Optional | No (PLU assigned automatically) |
 | Pack Size / Pack Unit | Required | Required | No |
 | MRP | Yes | Yes | No |
@@ -610,6 +610,12 @@ Save after changes. Currency in the UI is **₹**.
 - **Delivery charge (₹)** and **Free delivery from (₹)** — orders with items worth less than the free delivery amount pay the delivery charge (default ₹30 below ₹300).
 
 Changes show on the shop website within about a minute.
+
+### Product Settings
+
+- **Own brands** — brand names for products the store packs itself, separated by commas (for example `MF, Ghar Ka`). The first one is the default for new own-packed products; the others can be picked in the product form. Default: `MF`.
+- The brand is added to the end of the product name (`Toor Dal 1 kg Ghar Ka`). Existing products keep their brand when brands are renamed or removed here; to move a product to another brand, edit it and pick the new brand.
+- Own-packed rows in a product import may name one of these brands in the **Brand** column; empty or unknown brands get the default.
 
 ### Payment Settings
 
