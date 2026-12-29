@@ -12,7 +12,7 @@ import {
 import Grid from '@mui/material/Grid';
 import { DataGrid, GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
 import {
-  Edit, Delete, Search, Refresh, Visibility, Add, Download, Restore, UploadFile, FileDownload, CloudUpload, InsertDriveFile, Close,
+  Edit, Delete, Search, Refresh, Visibility, Add, Download, Restore, UploadFile, FileDownload, CloudUpload, InsertDriveFile, Close, Scale,
 } from '@mui/icons-material';
 import api from '../services/api';
 import PageHeader from '../components/layout/PageHeader';
@@ -174,18 +174,21 @@ const Products: React.FC = () => {
   const [dragOver, setDragOver] = useState(false);
   const [ownBrands, setOwnBrands] = useState<string[]>([DEFAULT_OWN_BRAND]);
 
+  // Filters of the list, also used by the Excel export
+  const listFilters = useCallback(() => ({
+    search: search || undefined,
+    location_id: locationFilter && locationFilter !== 'unassigned' ? parseInt(locationFilter) : undefined,
+    unassigned: locationFilter === 'unassigned' ? true : undefined,
+    product_type: typeFilter || undefined,
+    missing_barcode: barcodeFilter === 'missing' ? true : undefined,
+    expiry: expiryFilter || undefined
+  }), [search, locationFilter, typeFilter, barcodeFilter, expiryFilter]);
+
   const fetchProducts = useCallback(async () => {
     setLoading(true);
     try {
       const response = await api.get<PaginatedResponse<Product>>(API_ENDPOINTS.PRODUCTS, {
-        params: {
-          page: page + 1, page_size: pageSize, search,
-          location_id: locationFilter && locationFilter !== 'unassigned' ? parseInt(locationFilter) : undefined,
-          unassigned: locationFilter === 'unassigned' ? true : undefined,
-          product_type: typeFilter || undefined,
-          missing_barcode: barcodeFilter === 'missing' ? true : undefined,
-          expiry: expiryFilter || undefined
-        }
+        params: { page: page + 1, page_size: pageSize, ...listFilters() }
       });
       setProducts(response.data.items);
       setTotal(response.data.total);
@@ -194,7 +197,7 @@ const Products: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, search, locationFilter, typeFilter, barcodeFilter, expiryFilter]);
+  }, [page, pageSize, listFilters]);
 
   const fetchCategories = async () => {
     try {
@@ -325,9 +328,24 @@ const Products: React.FC = () => {
     setFormData({ ...formData, category_id: categoryId, ...(keepItem ? {} : { gst_item_id: '' }) });
   };
 
+  const handleProductExport = async () => {
+    try {
+      const response = await api.get(API_ENDPOINTS.PRODUCTS_EXPORT, { params: listFilters(), responseType: 'blob' });
+      downloadBlob(response.data, 'products.xlsx');
+    } catch (error) {
+      toast.error('Failed to export products');
+    }
+  };
+
   const handleScaleExport = async () => {
     try {
       const response = await api.get(API_ENDPOINTS.BARCODE_SCALE_EXPORT, { responseType: 'blob' });
+      // Header line only: no active loose item with a PLU, so there is nothing to load into the scale
+      const lines = (await (response.data as Blob).text()).trim().split(/\r?\n/);
+      if (lines.length < 2) {
+        toast.error('No active loose items to export for the weighing scale');
+        return;
+      }
       downloadBlob(response.data, 'scale_items.csv');
     } catch (error) {
       toast.error('Failed to export scale items');
@@ -529,8 +547,10 @@ const Products: React.FC = () => {
             {isAdmin && (
               <>
                 <RowAction title="Import products from an Excel or CSV file" icon={<UploadFile />} color="primary" onClick={openImport} />
+                <RowAction title="Export products to Excel (with the filters applied)"
+                  icon={<FileDownload />} color="primary" onClick={handleProductExport} />
                 <RowAction title="Export scale file: loose items with PLU and rate, for the weighing scale"
-                  icon={<FileDownload />} color="primary" onClick={handleScaleExport} />
+                  icon={<Scale />} color="primary" onClick={handleScaleExport} />
               </>
             )}
           </>

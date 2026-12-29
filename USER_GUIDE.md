@@ -43,7 +43,7 @@ Cashiers only see **Dashboard**, **Billing / POS**, **Online Orders**, **Invoice
 | Dashboard (sales today / month) | Yes (store-wide) | Yes (own bills only) | Yes (own bills only) |
 | Margin, stock value, reorder, expiry, cashier panels | Yes | No | No |
 | Billing / POS | Yes | Yes | Yes |
-| Products | Yes | View and edit (no add, delete, import or scale export) | No |
+| Products | Yes | View and edit (no add, delete, import or export) | No |
 | Store locations | Yes | Yes (add, edit, delete) | No |
 | Barcodes (labels, generate code) | Yes | Yes | No |
 | Categories, suppliers, purchases, inventory | Yes | No | No |
@@ -178,7 +178,8 @@ Master catalog used by POS, purchases, inventory, and barcodes.
 - **Expiry** filter: All, **Expired**, **Within 7 days** or **Within 30 days** (earliest expiry first)
 - Search box on the first row; the four filters sit in an even row below it
 - File-upload icon — **Import Products** from an Excel or CSV file (see below)
-- File-download icon — exports the scale file: loose items (PLU, name, rate, unit) as CSV for loading into the weighing scale
+- File-download icon — exports the products in the list, with the search and filters applied, to Excel (.xlsx), all pages
+- Scale icon — exports the scale file: active loose items (PLU, name, rate, unit) as CSV for loading into the weighing scale; with no loose items it says so instead of downloading an empty file
 - Paginate with 10 / 25 / 50 rows per page
 - Status chip: **active** (green) or inactive
 
