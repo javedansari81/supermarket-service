@@ -42,6 +42,7 @@ from app.core.product_import import (
     ImportRowError, import_display_name, read_import_file, map_headers, row_to_product_data,
     build_import_template, validation_message, MAX_IMPORT_ROWS, MAX_IMPORT_BYTES
 )
+from app.core.product_export import build_product_export
 
 router = APIRouter()
 logger = logging.getLogger("app.products")
@@ -273,65 +274,77 @@ def barcode_used_by_batch(db: Session, tenant_id: int, barcode: str) -> bool:
     ).first() is not None
 
 
-@router.get("", response_model=ProductListResponse)
-def list_products(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=1000),
-    status: Optional[str] = None,
-    category_id: Optional[int] = None,
-    search: Optional[str] = None,
-    low_stock: Optional[bool] = None,
-    in_stock: Optional[bool] = None,
-    location_id: Optional[int] = None,
-    unassigned: Optional[bool] = None,
-    is_loose: Optional[bool] = None,
-    product_type: Optional[str] = Query(None, pattern="^(manufacturer|own_packed|loose)$"),
-    missing_barcode: Optional[bool] = None,
-    expiry: Optional[str] = Query(None, pattern="^(expired|7|30)$"),
-    near_expiry_days: Optional[int] = Query(None, ge=0, le=730),
-    db: Session = Depends(get_db),
-    context: TenantContext = Depends(get_tenant_context)
-):
-    """
-    List products for current tenant
-    """
+class ProductFilters:
+    """Filters of the product list, shared by the list and the Excel export"""
+
+    def __init__(
+        self,
+        status: Optional[str] = None,
+        category_id: Optional[int] = None,
+        search: Optional[str] = None,
+        low_stock: Optional[bool] = None,
+        in_stock: Optional[bool] = None,
+        location_id: Optional[int] = None,
+        unassigned: Optional[bool] = None,
+        is_loose: Optional[bool] = None,
+        product_type: Optional[str] = Query(None, pattern="^(manufacturer|own_packed|loose)$"),
+        missing_barcode: Optional[bool] = None,
+        expiry: Optional[str] = Query(None, pattern="^(expired|7|30)$"),
+        near_expiry_days: Optional[int] = Query(None, ge=0, le=730),
+    ):
+        self.status = status
+        self.category_id = category_id
+        self.search = search
+        self.low_stock = low_stock
+        self.in_stock = in_stock
+        self.location_id = location_id
+        self.unassigned = unassigned
+        self.is_loose = is_loose
+        self.product_type = product_type
+        self.missing_barcode = missing_barcode
+        self.expiry = expiry
+        self.near_expiry_days = near_expiry_days
+
+
+def filtered_products(db: Session, tenant_id: int, filters: ProductFilters):
+    """Products of the tenant matching the filters, and their list order"""
     query = db.query(Product).options(joinedload(Product.category), with_locations()).filter(
-        Product.tenant_id == context.tenant_id
+        Product.tenant_id == tenant_id
     )
 
-    if status:
-        query = query.filter(Product.status == status)
+    if filters.status:
+        query = query.filter(Product.status == filters.status)
 
-    if category_id:
-        query = query.filter(Product.category_id == category_id)
+    if filters.category_id:
+        query = query.filter(Product.category_id == filters.category_id)
 
-    if location_id:
-        query = query.filter(Product.locations.any(ProductLocation.location_id == location_id))
+    if filters.location_id:
+        query = query.filter(Product.locations.any(ProductLocation.location_id == filters.location_id))
 
-    if unassigned:
+    if filters.unassigned:
         query = query.filter(~Product.locations.any())
 
-    if is_loose is not None:
-        query = query.filter(Product.is_loose == is_loose)
+    if filters.is_loose is not None:
+        query = query.filter(Product.is_loose == filters.is_loose)
 
-    if product_type:
-        query = query.filter(Product.product_type == product_type)
+    if filters.product_type:
+        query = query.filter(Product.product_type == filters.product_type)
 
-    if missing_barcode:
+    if filters.missing_barcode:
         query = query.filter(or_(Product.barcode.is_(None), Product.barcode == ""))
 
-    if expiry:
+    if filters.expiry:
         today = today_ist()
-        if expiry == "expired":
+        if filters.expiry == "expired":
             query = query.filter(Product.expiry_date < today)
         else:
             query = query.filter(Product.expiry_date >= today,
-                                 Product.expiry_date <= today + timedelta(days=int(expiry)))
+                                 Product.expiry_date <= today + timedelta(days=int(filters.expiry)))
 
-    if near_expiry_days is not None:
+    if filters.near_expiry_days is not None:
         # Packed: an in-stock batch expires within the days; loose (no batches): the product
         today = today_ist()
-        last_day = today + timedelta(days=near_expiry_days)
+        last_day = today + timedelta(days=filters.near_expiry_days)
         query = query.filter(or_(
             Product.batches.any((ProductBatch.quantity_left > 0) & (ProductBatch.expiry_date >= today)
                                 & (ProductBatch.expiry_date <= last_day)),
@@ -339,7 +352,7 @@ def list_products(
             & (Product.expiry_date >= today) & (Product.expiry_date <= last_day),
         ))
 
-    words = search.split() if search else []
+    words = filters.search.split() if filters.search else []
     for word in words:
         pattern = f"%{word}%"
         query = query.filter(or_(
@@ -348,18 +361,33 @@ def list_products(
             Product.barcode.ilike(pattern)
         ))
 
-    if low_stock:
+    if filters.low_stock:
         query = query.filter(Product.stock_quantity <= Product.reorder_level)
 
-    if in_stock:
+    if filters.in_stock:
         query = query.filter(Product.stock_quantity > 0)
 
-    total = query.count()
     order = [Product.product_name]
-    if expiry:
+    if filters.expiry:
         order.insert(0, Product.expiry_date)
     if words:
         order.insert(0, Product.product_name.ilike(f"{words[0]}%").desc())
+    return query, order
+
+
+@router.get("", response_model=ProductListResponse)
+def list_products(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=1000),
+    filters: ProductFilters = Depends(),
+    db: Session = Depends(get_db),
+    context: TenantContext = Depends(get_tenant_context)
+):
+    """
+    List products for current tenant
+    """
+    query, order = filtered_products(db, context.tenant_id, filters)
+    total = query.count()
     items = query.order_by(*order).offset((page - 1) * page_size).limit(page_size).all()
     
     return ProductListResponse(
@@ -367,6 +395,24 @@ def list_products(
         total=total,
         page=page,
         page_size=page_size
+    )
+
+
+@router.get("/export")
+def export_products(
+    filters: ProductFilters = Depends(),
+    db: Session = Depends(get_db),
+    context: TenantContext = Depends(get_tenant_context),
+    current_user = Depends(get_current_admin_user)
+):
+    """
+    Excel (.xlsx) of the products matching the list filters, all pages (admin only)
+    """
+    query, order = filtered_products(db, context.tenant_id, filters)
+    return Response(
+        content=build_product_export(query.order_by(*order).all()),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="products.xlsx"'}
     )
 
 

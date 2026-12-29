@@ -35,6 +35,7 @@ export const API_ENDPOINTS = {
   PRODUCT_SEARCH: '/products/search',
   PRODUCTS_IMPORT: '/products/import',
   PRODUCTS_IMPORT_TEMPLATE: '/products/import/template',
+  PRODUCTS_EXPORT: '/products/export',
 
   // Store locations
   LOCATIONS: '/locations',

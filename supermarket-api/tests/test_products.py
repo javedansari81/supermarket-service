@@ -504,6 +504,39 @@ def test_import_template(client, admin_headers, cashier_headers):
     assert client.get(f"{URL}/import/template", headers=cashier_headers).status_code == 403
 
 
+def export_rows(res):
+    from io import BytesIO
+    from openpyxl import load_workbook
+    assert res.status_code == 200, res.text
+    assert res.headers["content-type"].startswith("application/vnd.openxmlformats")
+    sheet = load_workbook(BytesIO(res.content))["Products"]
+    return [list(row) for row in sheet.iter_rows(values_only=True)]
+
+
+def test_export_products(client, product, admin_headers, cashier_headers, admin_b_headers):
+    client.post(URL, json=payload(product_type="loose", product_name="Toor Dal", unit_type="kg",
+                                  mrp=None, selling_price=140), headers=admin_headers)
+    rows = export_rows(client.get(f"{URL}/export", headers=admin_headers))
+    header = rows[0]
+    assert header[:4] == ["Product No", "Product Name", "Item Name", "Product Type"]
+    assert len(rows) == 3  # header, then products by name
+    rice = dict(zip(header, rows[1]))
+    assert rice["Product No"] == "P0001" and rice["Product Name"] == "Rice 1kg"
+    assert rice["Category"] == "Grocery" and rice["Barcode"] == "8901234567890"
+    assert rice["Selling Price"] == 55 and rice["Stock"] == 100 and rice["Status"] == "Active"
+    loose = dict(zip(header, rows[2]))
+    assert loose["Product Type"] == "Loose" and loose["PLU"] == 1
+
+    # list filters apply, across all pages
+    rows = export_rows(client.get(f"{URL}/export", params={"product_type": "loose"}, headers=admin_headers))
+    assert len(rows) == 2 and rows[1][header.index("Product Type")] == "Loose"
+    rows = export_rows(client.get(f"{URL}/export", params={"search": "rice"}, headers=admin_headers))
+    assert len(rows) == 2 and rows[1][0] == "P0001"
+
+    assert len(export_rows(client.get(f"{URL}/export", headers=admin_b_headers))) == 1
+    assert client.get(f"{URL}/export", headers=cashier_headers).status_code == 403
+
+
 def test_import_products_excel(client, admin_headers):
     rows = [
         ["Salt", "Manufacturer", "Tata", 1, "kg", 28, 27],
