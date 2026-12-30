@@ -402,7 +402,7 @@ Second tab: date, product, type (`in` / `out`), quantity, reference number, note
 
 ## 11. Barcode (Admin)
 
-Print barcode labels in two tabs. Loose items are not listed; their labels are printed by the weighing scale.
+Print labels in three tabs. Loose items are not listed in the two barcode tabs; their labels are printed by the weighing scale.
 
 ### Manufacturer Labels
 
@@ -423,6 +423,16 @@ Legal Metrology labels for items packed in the store.
 3. Click **Print Packed Labels (n)**. Labels are 2×1 inch (50.8×25.4mm).
 
 The label shows product name, net quantity, MRP, packed / best before dates and barcode. Packer address, customer care and FSSAI licence go on the product's front label. Pack size, MRP and barcode come from the product; a product without a barcode gets its in-store barcode automatically on first print.
+
+### Name Labels
+
+Labels with only a name (e.g. `Toor Daal`, `Kali Mirch`) for jars, bins and shelves.
+
+1. Type any name, or pick a product's item name from the list and edit it if needed. The item does not have to exist in **Products**.
+2. Set how many labels, then **Add to List**. Same name again adds to the label count.
+3. Click **Print Name Labels (n)**. Labels are 2×1 inch (50.8×25.4mm). The name prints as large as fits, on one or two lines.
+
+These labels have no barcode, quantity, MRP or dates. Use **Own Packed Labels** for packs you sell.
 
 Remove a line with trash before printing.
 

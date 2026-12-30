@@ -6,10 +6,10 @@ import {
   Box, Typography, Card, CardContent, TextField, Button,
   Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, Paper, IconButton,
-  Chip, Tabs, Tab, Divider,
+  Chip, Tabs, Tab, Divider, Autocomplete,
 } from '@mui/material';
 import Grid from '@mui/material/Grid';
-import { Print, Delete, Add, LocalOffer, Inventory2 } from '@mui/icons-material';
+import { Print, Delete, Add, LocalOffer, Inventory2, TextFields } from '@mui/icons-material';
 import api from '../services/api';
 import PageHeader from '../components/layout/PageHeader';
 import SearchableSelect from '../components/common/SearchableSelect';
@@ -19,6 +19,7 @@ import toast from 'react-hot-toast';
 import dayjs from 'dayjs';
 import {
   LabelData, PackedLabelData, LABEL_SIZE, PRINT_HINT, printHtml, buildPackedLabelsHtml, buildLabelsHtml,
+  buildNameLabelsHtml,
 } from '../services/labels';
 
 interface PrintItem { product_id: number; product_name: string; barcode: string; mrp: number; quantity: number; }
@@ -29,6 +30,8 @@ interface PackedItem {
   product_id: number; product_name: string; pack_size: string; mrp: number;
   packed_date: string; best_before_date: string; copies: number;
 }
+
+interface NameItem { name: string; copies: number; }
 
 const packSize = (p?: Product) =>
   p?.net_quantity && p.net_unit ? `${Number(p.net_quantity)} ${p.net_unit}` : '';
@@ -50,6 +53,30 @@ const Barcode: React.FC = () => {
   const packedProducts = products.filter((p) => !p.is_loose && packSize(p) && (p.product_type ?? 'own_packed') === 'own_packed');
   const packedProduct = products.find((p) => p.id === parseInt(packed.product_id));
   const packedMrp = Number(packedProduct?.mrp ?? 0);
+
+  const [labelName, setLabelName] = useState('');
+  const [nameCopies, setNameCopies] = useState('1');
+  const [nameItems, setNameItems] = useState<NameItem[]>([]);
+  const nameOptions = Array.from(new Set(products.map((p) => p.item_name || p.product_name))).sort();
+  const totalNameLabels = nameItems.reduce((sum, item) => sum + item.copies, 0);
+
+  const handleAddName = () => {
+    const name = labelName.trim().replace(/\s+/g, ' ');
+    const copies = parseInt(nameCopies);
+    if (!name) { toast.error('Enter the name to print'); return; }
+    if (!copies || copies < 1 || copies > 500) { toast.error('Enter 1 to 500 labels'); return; }
+    if (nameItems.some((i) => i.name === name)) {
+      setNameItems(nameItems.map((i) => (i.name === name ? { ...i, copies: i.copies + copies } : i)));
+    } else {
+      setNameItems([...nameItems, { name, copies }]);
+    }
+    setLabelName(''); setNameCopies('1');
+  };
+
+  const handlePrintNames = () => {
+    printHtml(buildNameLabelsHtml(nameItems));
+    toast.success(`${totalNameLabels} labels ready. ${PRINT_HINT}`, { duration: 6000 });
+  };
 
   const handlePackedProductChange = (productId: string) => {
     setPacked((p) => ({ ...p, product_id: productId, best_before_date: '' }));
@@ -154,6 +181,7 @@ const Barcode: React.FC = () => {
         <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="fullWidth">
           <Tab icon={<LocalOffer />} iconPosition="start" label="Manufacturer Labels" />
           <Tab icon={<Inventory2 />} iconPosition="start" label="Own Packed Labels" />
+          <Tab icon={<TextFields />} iconPosition="start" label="Name Labels" />
         </Tabs>
       </Paper>
       <Grid container spacing={3}>
@@ -199,7 +227,7 @@ const Barcode: React.FC = () => {
                 )}
               </CardContent>
             </Card>
-          ) : (
+          ) : tab === 1 ? (
             <Card>
               <CardContent>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -270,6 +298,55 @@ const Barcode: React.FC = () => {
                 )}
               </CardContent>
             </Card>
+          ) : (
+            <Card>
+              <CardContent>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                  Print only a name (e.g. Toor Daal, Kali Mirch) for jars, bins and shelves. For packs you sell, use Own Packed Labels.
+                </Typography>
+                <Grid container spacing={2} alignItems="center">
+                  <Grid size={{ xs: 12, sm: 6 }}>
+                    <Autocomplete freeSolo options={nameOptions} value={null} inputValue={labelName}
+                      onInputChange={(_, value) => setLabelName(value)}
+                      renderInput={(params) => (
+                        <TextField {...params} label="Name" placeholder="Type any name or pick a product"
+                          inputProps={{ ...params.inputProps, maxLength: 60 }} />
+                      )} />
+                  </Grid>
+                  <Grid size={{ xs: 6, sm: 3 }}>
+                    <TextField fullWidth label="Labels" type="number" value={nameCopies}
+                      onChange={(e) => setNameCopies(e.target.value)} inputProps={{ min: 1, max: 500 }} />
+                  </Grid>
+                  <Grid size={{ xs: 6, sm: 3 }}>
+                    <Button fullWidth variant="outlined" startIcon={<Add />} onClick={handleAddName}>Add to List</Button>
+                  </Grid>
+                </Grid>
+                <Divider sx={{ my: 2 }} />
+                {nameItems.length > 0 ? (
+                  <TableContainer>
+                    <Table size="small">
+                      <TableHead><TableRow><TableCell>Name</TableCell><TableCell>Labels</TableCell><TableCell /></TableRow></TableHead>
+                      <TableBody>
+                        {nameItems.map((item) => (
+                          <TableRow key={item.name}>
+                            <TableCell>{item.name}</TableCell>
+                            <TableCell>{item.copies}</TableCell>
+                            <TableCell align="right"><IconButton size="small" color="error" aria-label="Remove"
+                              onClick={() => setNameItems(nameItems.filter((i) => i.name !== item.name))}>
+                              <Delete fontSize="small" /></IconButton></TableCell>
+                          </TableRow>
+                        ))}
+                        <TableRow><TableCell><strong>Total Labels</strong></TableCell><TableCell colSpan={2}><strong>{totalNameLabels}</strong></TableCell></TableRow>
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                ) : (
+                  <Typography variant="body2" color="text.secondary" align="center" sx={{ py: 3 }}>
+                    No names added yet. Type a name above and add it to the list.
+                  </Typography>
+                )}
+              </CardContent>
+            </Card>
           )}
         </Grid>
         <Grid size={{ xs: 12, md: 4 }}>
@@ -281,9 +358,13 @@ const Barcode: React.FC = () => {
                 <Button fullWidth variant="contained" size="large" startIcon={<Print />} onClick={handlePrint} disabled={printItems.length === 0}>
                   Print Labels ({getTotalLabels()})
                 </Button>
-              ) : (
+              ) : tab === 1 ? (
                 <Button fullWidth variant="contained" size="large" startIcon={<Print />} onClick={handlePrintPacked} disabled={packedItems.length === 0}>
                   Print Packed Labels ({totalPackedLabels})
+                </Button>
+              ) : (
+                <Button fullWidth variant="contained" size="large" startIcon={<Print />} onClick={handlePrintNames} disabled={nameItems.length === 0}>
+                  Print Name Labels ({totalNameLabels})
                 </Button>
               )}
             </CardContent>

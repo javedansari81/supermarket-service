@@ -60,6 +60,48 @@ export const buildPackedLabelsHtml = (labels: PackedLabelData[]) => {
   </style></head><body>${body}</body></html>`;
 };
 
+const NAME_LINE_HEIGHT = 1.25;
+
+/** Split a name over one or two lines, whichever lets it print larger, and return the font size in pt */
+const fitName = (name: string, maxWidth: number, maxHeight: number) => {
+  const ctx = document.createElement('canvas').getContext('2d')!;
+  ctx.font = 'bold 100px Arial, sans-serif';
+  const sizeOf = (lines: string[]) => Math.min(
+    (maxWidth * 100) / Math.max(...lines.map((l) => ctx.measureText(l).width)),
+    maxHeight / (lines.length * NAME_LINE_HEIGHT),
+    36,
+  );
+  const words = name.trim().split(/\s+/);
+  let best = { lines: [words.join(' ')], size: sizeOf([words.join(' ')]) };
+  for (let i = 1; i < words.length; i += 1) {
+    const lines = [words.slice(0, i).join(' '), words.slice(i).join(' ')];
+    const size = sizeOf(lines);
+    if (size > best.size) best = { lines, size };
+  }
+  return best;
+};
+
+/** Labels with only a name on them, for jars, bins and shelves */
+export const buildNameLabelsHtml = (items: { name: string; copies: number }[]) => {
+  const { w, h } = LABEL_SIZE;
+  const mmToPt = 72 / 25.4;
+  const body = items.map(({ name, copies }) => {
+    // 2.5mm / 2mm padding on each side, and 3% spare width for printer font differences
+    const { lines, size } = fitName(name, (w - 5) * mmToPt * 0.97, (h - 4) * mmToPt);
+    return `<div class="label" style="font-size: ${size.toFixed(2)}pt">${
+      lines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}</div>`.repeat(copies);
+  }).join('');
+  return `<!DOCTYPE html><html><head><title>Name Labels</title><style>
+    @page { size: ${w}mm ${h}mm; margin: 0; }
+    html, body { margin: 0; padding: 0; font-family: Arial, sans-serif; color: #000; }
+    .label { width: ${w}mm; height: ${h}mm; box-sizing: border-box; padding: 2mm 2.5mm; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; overflow: hidden; page-break-after: always; break-after: page;
+      font-weight: bold; line-height: ${NAME_LINE_HEIGHT}; }
+    .label:last-child { page-break-after: auto; break-after: auto; }
+    .label > div { flex: none; white-space: nowrap; }
+  </style></head><body>${body}</body></html>`;
+};
+
 export const buildLabelsHtml = (labels: LabelData[]) => {
   const { w, h, font } = LABEL_SIZE;
   const body = labels.map((l) => `<div class="label">
