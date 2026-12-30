@@ -19,6 +19,7 @@ from app.api.v1.endpoints import (
     sale_returns,
     held_bills,
     shifts,
+    expenses,
     clearance,
     offers,
     coupons,
@@ -85,6 +86,9 @@ api_router.include_router(held_bills.router, prefix="/held-bills", tags=["Held B
 
 # Cashier shifts (cash drawer reconciliation)
 api_router.include_router(shifts.router, prefix="/shifts", tags=["Shifts"])
+
+# Store expenses (approved ones are taken off profit)
+api_router.include_router(expenses.router, prefix="/expenses", tags=["Expenses"])
 
 # Near-expiry (clearance) discounts
 api_router.include_router(clearance.router, prefix="/clearance", tags=["Clearance"])

@@ -13,6 +13,7 @@ from app.models.sale_return import SaleReturn, SaleReturnItem
 from app.models.product import Product
 from app.models.purchase import Purchase
 from app.models.category import Category
+from app.models.expense import Expense
 from app.models.stock_movement import StockMovement
 from app.models.user import User
 from app.api.deps import get_current_admin_user, get_tenant_context, TenantContext
@@ -816,6 +817,7 @@ def get_profit(
     Gross profit by product, category or IST day (admin only).
     Revenue is after all discounts and without GST; returns are taken off on the return date.
     Profit counts only lines with a cost saved at billing; the rest is uncosted_revenue.
+    net_profit is the total gross profit minus approved expenses dated in the range.
     """
     validate_date_range(from_date, to_date)
     lines = profit_lines(db, context.tenant_id, ist_day_start_utc(from_date),
@@ -850,10 +852,22 @@ def get_profit(
     if group_by != "day":
         rows.sort(key=lambda r: r["profit"], reverse=True)
 
+    totals = profit_figures(*db.query(*figures).one())
+    expenses = db.query(Expense.category, func.sum(Expense.amount)).filter(
+        Expense.tenant_id == context.tenant_id,
+        Expense.status == Expense.STATUS_APPROVED,
+        Expense.expense_date >= from_date,
+        Expense.expense_date <= to_date
+    ).group_by(Expense.category).order_by(func.sum(Expense.amount).desc(), Expense.category).all()
+    expense_total = round(float(sum(amount for _, amount in expenses)), 2)
+
     return {
         "group_by": group_by,
         "rows": rows,
-        "totals": profit_figures(*db.query(*figures).one()),
+        "totals": totals,
+        "expenses": expense_total,
+        "expenses_by_category": [{"category": name, "amount": float(amount)} for name, amount in expenses],
+        "net_profit": round(totals["profit"] - expense_total, 2),
         "from_date": str(from_date),
         "to_date": str(to_date)
     }

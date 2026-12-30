@@ -104,6 +104,7 @@ const AuditLogs: React.FC = () => {
               <MenuItem value="purchase">Purchase</MenuItem>
               <MenuItem value="sale">Sale</MenuItem>
               <MenuItem value="invoice">Invoice</MenuItem>
+              <MenuItem value="expense">Expense</MenuItem>
               <MenuItem value="user">User</MenuItem>
               <MenuItem value="setting">Setting</MenuItem>
             </Select>

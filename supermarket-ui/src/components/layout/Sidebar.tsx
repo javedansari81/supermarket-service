@@ -45,6 +45,7 @@ import {
   DeliveryDining,
   Handshake,
   AccountBalanceWallet,
+  Payments,
 } from '@mui/icons-material';
 import { useAuth } from '../../context/AuthContext';
 import { useOrderAlerts } from '../../context/OrderAlertsContext';
@@ -95,6 +96,7 @@ const navItems: NavItem[] = [
   { title: 'Online Orders', path: '/online-orders', icon: <DeliveryDining />, group: 'Sales' },
   { title: 'Invoices', path: '/invoices', icon: <Receipt />, group: 'Sales' },
   { title: 'Shifts', path: '/shifts', icon: <LockClock />, adminOnly: true, supervisor: true, group: 'Sales' },
+  { title: 'Expenses', path: '/expenses', icon: <Payments />, group: 'Sales' },
   { title: 'Customers', path: '/customers', icon: <Contacts />, group: 'Sales' },
   { title: 'Dues & Special Rates', path: '/dues', icon: <AccountBalanceWallet />, adminOnly: true, supervisor: true, group: 'Sales' },
   { title: 'Reports', path: '/reports', icon: <BarChart />, adminOnly: true, group: 'Insights' },

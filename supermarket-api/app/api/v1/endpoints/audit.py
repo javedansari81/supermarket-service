@@ -23,6 +23,7 @@ NAME_FIELDS = {
     "user": "username",
     "cashier_shift": "shift_no",
     "shift_cash_movement": "shift_no",
+    "expense": "category",
 }
 IGNORED_DIFF_FIELDS = {
     "id", "tenant_id", "created_at", "updated_at", "created_by", "updated_by", "items", "last_login",

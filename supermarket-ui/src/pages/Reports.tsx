@@ -33,7 +33,7 @@ interface PaymentModesResponse { modes: PaymentModeRow[]; daily: PaymentModeDay[
 type ProfitGroup = 'product' | 'category' | 'day';
 interface ProfitFigures { quantity: number; revenue: number; cost: number; profit: number; margin_pct: number | null; uncosted_revenue: number; }
 interface ProfitRow extends ProfitFigures { product_id?: number; product_name?: string; category_id?: number | null; category_name?: string; date?: string; }
-interface ProfitResponse { group_by: ProfitGroup; rows: ProfitRow[]; totals: ProfitFigures; }
+interface ProfitResponse { group_by: ProfitGroup; rows: ProfitRow[]; totals: ProfitFigures; expenses: number; expenses_by_category: { category: string; amount: number }[]; net_profit: number; }
 type ProfitSortKey = 'name' | 'quantity' | 'revenue' | 'cost' | 'profit' | 'margin_pct' | 'uncosted_revenue';
 
 const MODE_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', upi: 'UPI', points: 'Points' };
@@ -276,8 +276,10 @@ const Reports: React.FC = () => {
               { label: 'Cost', value: `₹${profit.totals.cost.toFixed(2)}` },
               { label: 'Gross Profit', value: `₹${profit.totals.profit.toFixed(2)}`, negative: profit.totals.profit < 0 },
               { label: 'Margin', value: marginText(profit.totals.margin_pct), negative: profit.totals.profit < 0 },
+              { label: 'Expenses', value: `₹${profit.expenses.toFixed(2)}` },
+              { label: 'Net Profit', value: `₹${profit.net_profit.toFixed(2)}`, negative: profit.net_profit < 0 },
             ].map((c) => (
-              <Grid key={c.label} size={{ xs: 6, md: 3 }}>
+              <Grid key={c.label} size={{ xs: 6, md: 4, lg: 2 }}>
                 <Card><CardContent>
                   <Typography color="text.secondary">{c.label}</Typography>
                   <Typography variant="h5" color={c.negative ? 'error' : 'inherit'}>{c.value}</Typography>
@@ -285,6 +287,11 @@ const Reports: React.FC = () => {
               </Grid>
             ))}
           </Grid>
+          {profit.expenses_by_category.length > 0 && (
+            <Typography variant="body2" sx={{ mb: 2 }}>
+              Expenses: {profit.expenses_by_category.map((e) => `${e.category} ₹${e.amount.toFixed(2)}`).join(' · ')}
+            </Typography>
+          )}
           <ToggleButtonGroup size="small" exclusive value={profitGroup} sx={{ mb: 1 }}
             onChange={(_, v) => v && changeProfitGroup(v)}>
             <ToggleButton value="product">By Product</ToggleButton>
@@ -327,6 +334,7 @@ const Reports: React.FC = () => {
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
             Days are India time. Revenue is after all discounts (offers, near-expiry, coupons) and without GST.
             Cost is the purchase price saved on each bill line when it was billed. Returns are taken off on the return date.
+            Net profit is gross profit minus approved expenses dated in this range.
             {showUncosted && ' Revenue without Cost is from bills made before cost tracking started (or items with no purchase price); it is left out of profit and margin.'}
           </Typography>
         </Box>

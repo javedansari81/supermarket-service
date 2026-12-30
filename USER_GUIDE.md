@@ -32,7 +32,7 @@ On success you land on **Dashboard**. Invalid credentials show an error. Your se
 | Avatar menu | **Logout** — ends the session and returns to login. |
 | Floating button (bottom-right) | Main add action on list pages — **Add Product**, **Add Category**, **Add Location**, **Add Supplier**, **New Purchase**, **Add User**. |
 
-Cashiers only see **Dashboard**, **Billing / POS**, **Online Orders**, **Invoices** and **Customers**. Supervisors also see **Products**, **Locations** and **Barcode**. Admins see the full menu. The menu is grouped into sections — **Sales**, **Catalog**, **Stock & Purchasing**, **Promotions**, **Insights** and **Administration** — and each role sees only the sections that contain pages it can open (shown as divider lines when the sidebar is collapsed).
+Cashiers only see **Dashboard**, **Billing / POS**, **Online Orders**, **Invoices**, **Expenses** and **Customers**. Supervisors also see **Products**, **Locations** and **Barcode**. Admins see the full menu. The menu is grouped into sections — **Sales**, **Catalog**, **Stock & Purchasing**, **Promotions**, **Insights** and **Administration** — and each role sees only the sections that contain pages it can open (shown as divider lines when the sidebar is collapsed).
 
 ---
 
@@ -52,6 +52,9 @@ Cashiers only see **Dashboard**, **Billing / POS**, **Online Orders**, **Invoice
 | Void a sale | Yes (any sale without returns) | Any sale within 7 days | Own same-day sales only |
 | Cash drawer shift: open, cash in, close | Yes | Yes | Yes |
 | Cash drawer shift: cash out, X report, approve a difference, Shifts page | Yes | Yes | No |
+| Expenses: add | Yes (approved at once) | Yes (needs approval) | Yes (needs approval) |
+| Expenses: see | All | All | Own only |
+| Expenses: approve, reject | Yes | No | No |
 | Online orders: confirm, pack, out for delivery, delivered | Yes | Yes | Yes |
 | Online orders: cancel | Yes | Yes | No |
 | Reports, users, audit logs, settings | Yes | No | No |
@@ -159,6 +162,18 @@ Notes:
 - A closed shift cannot be changed. The next shift is opened with its own float.
 - If **Require an open cash drawer shift** is on in Settings, billing, returns and voids are blocked until a shift is opened.
 - A return or void of an older bill takes its cash out of the shift open at the time.
+
+### Expenses
+
+Record the running costs of the store (rent, electricity, salary, transport and so on) on the **Expenses** page.
+
+1. Click **Add Expense**, enter the date, category, amount, how it was paid and an optional description, then **Save**.
+2. An expense added by an admin is **Approved** at once. One added by a cashier or supervisor is **Pending** until an admin clicks **Approve**, or **Reject** with a reason.
+
+- Only approved expenses are taken off profit, on the expense date. See **Reports → Profit**.
+- Expenses cannot be edited: delete the wrong entry and add it again. Staff can delete their own pending expenses; admins can delete any.
+- Record stock bought for sale in **Purchases**, not here; its cost is already in gross profit.
+- An expense does not change the cash drawer. If it was paid from the drawer, also record a **Cash Out** in the shift.
 
 ---
 
@@ -526,7 +541,7 @@ Analytics for a date range (default: start of month → today). The summary card
 | Category Sales | Category, items sold, total sales |
 | Cashier Performance | Cashier name, transactions, total sales |
 | Payment Modes | Mode, bills, collected, refunds, refunded, net; plus net by day |
-| Profit | Revenue, cost, gross profit and margin %, by product, category or day |
+| Profit | Revenue, cost, gross profit and margin %, by product, category or day; expenses and net profit for the period |
 
 **Payment Modes** is for matching takings with the cash drawer and bank statements:
 
@@ -535,7 +550,7 @@ Analytics for a date range (default: start of month → today). The summary card
 - Refunds are counted on the return date, under the refund mode chosen at return. Points credited back count under **Points**.
 - The **Total (Cash + Card + UPI)** row leaves out loyalty points, since they are not money received.
 
-**Profit** shows gross profit (sales minus purchase cost):
+**Profit** shows gross profit (sales minus purchase cost) and net profit (gross profit minus approved expenses):
 
 - Switch between **By Product**, **By Category** and **By Day**; click a column heading to sort (e.g. lowest margin first to find items sold at a loss).
 - Revenue is after all discounts (offers, near-expiry, coupons) and without GST. Loyalty points are a payment, not a discount, so they do not lower revenue.
@@ -702,6 +717,7 @@ The store's payment accounts. Only this store's admins can see or change them; o
 | Online Orders | `/online-orders` | All (cancel: Admin, Supervisor) |
 | Invoices | `/invoices` | All |
 | Shifts | `/shifts` | Admin, Supervisor |
+| Expenses | `/expenses` | All (approve: Admin) |
 | Reports | `/reports` | Admin |
 | GST Returns | `/gst-returns` | Admin |
 | Users | `/users` | Admin |

@@ -36,6 +36,7 @@ import NearExpiry from './pages/NearExpiry';
 import Offers from './pages/Offers';
 import Coupons from './pages/Coupons';
 import Shifts from './pages/Shifts';
+import Expenses from './pages/Expenses';
 import OnlineOrders from './pages/OnlineOrders';
 import Dues from './pages/Dues';
 
@@ -87,6 +88,7 @@ function App() {
                 <Route path="online-orders" element={<OnlineOrders />} />
                 <Route path="invoices" element={<Invoices />} />
                 <Route path="shifts" element={<ProtectedRoute requireSupervisor><Shifts /></ProtectedRoute>} />
+                <Route path="expenses" element={<Expenses />} />
                 <Route path="customers" element={<Customers />} />
                 <Route path="reports" element={<ProtectedRoute requireAdmin><Reports /></ProtectedRoute>} />
                 <Route path="gst-returns" element={<ProtectedRoute requireAdmin><GstReturns /></ProtectedRoute>} />

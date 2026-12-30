@@ -106,7 +106,8 @@ Not done: JSON / Excel export for the GST offline tool, splitting nil rated from
 
 **FIN-02 Profit / margin report for a date range**
 Done: billing saves the purchase cost per unit on each sale line (`sale_items.unit_cost`: batch cost, else product cost) and returns copy it (`sale_return_items.unit_cost`), migration `027_sale_item_cost.sql`. Older lines are not backfilled, so profit is reported from that change on. Admin `GET /reports/profit?from_date&to_date&group_by=product|category|day` uses IST days; revenue is `taxable_value` (after all discounts, without GST), returns are taken off on the return date, and revenue from lines without a cost is reported apart as `uncosted_revenue`. The dashboard's gross margin uses the saved cost too. The Reports page has a **Profit** tab with summary cards and a sortable table.
-Not done: export, and net profit after expenses (expenses are not recorded).
+Net profit: expenses (`expenses`, migration `041_expenses.sql`; `/expenses` endpoints; **Expenses** page for all roles) are approved at once when an admin adds them, else wait for an admin; the report takes approved ones off gross profit by expense date.
+Not done: export, and expenses linked to the cash drawer shift.
 
 **FIN-03 Payment-mode report for a date range**
 Done: admin `GET /reports/payment-modes?from_date&to_date` uses IST calendar days. Per mode it gives bills, amount collected (from `sale_payments`, so a split bill counts under each of its modes; voided sales excluded), returns and amount refunded (by return date: the `points_refund_amount` part under points, the rest under the return's `refund_mode`), and net. It also gives net per mode for each day. Totals cover Cash + Card + UPI only, since points are not money. The Reports page has a **Payment Modes** tab with a summary table and a net-by-day table.

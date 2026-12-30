@@ -79,6 +79,9 @@ export const API_ENDPOINTS = {
   SHIFT_CURRENT: '/shifts/current',
   SHIFT_OPEN: '/shifts/open',
 
+  // Store expenses
+  EXPENSES: '/expenses',
+
   // Near-expiry (clearance) discounts
   CLEARANCE_RULES: '/clearance/rules',
   CLEARANCE_SETTINGS: '/clearance/settings',

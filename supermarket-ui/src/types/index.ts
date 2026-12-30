@@ -549,6 +549,26 @@ export interface PaginatedResponse<T> {
   page_size: number;
 }
 
+// Store expense; amounts arrive as decimal strings
+export interface Expense {
+  id: number;
+  expense_date: string;
+  category: string;
+  amount: string;
+  description?: string | null;
+  payment_mode: string;
+  status: 'pending' | 'approved' | 'rejected';
+  created_by?: number | null;
+  created_by_name?: string | null;
+  decided_by_name?: string | null;
+  reject_reason?: string | null;
+}
+
+export interface ExpenseListResponse extends PaginatedResponse<Expense> {
+  approved_amount: string;
+  pending_amount: string;
+}
+
 // Cashier shift (cash drawer) types; amounts arrive as decimal strings
 export interface CashierShift {
   id: number;
