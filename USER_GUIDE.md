@@ -177,9 +177,8 @@ Master catalog used by POS, purchases, inventory, and barcodes.
 - **Barcode** filter: All, or **Missing barcode** (e.g. manufacturer items imported without one)
 - **Expiry** filter: All, **Expired**, **Within 7 days** or **Within 30 days** (earliest expiry first)
 - Search box on the first row; the four filters sit in an even row below it
-- File-upload icon — **Import Products** from an Excel or CSV file (see below)
-- File-download icon — exports the products in the list, with the search and filters applied, to Excel (.xlsx), all pages
-- Scale icon — exports the scale file: active loose items (PLU, name, rate, unit) as CSV for loading into the weighing scale; with no loose items it says so instead of downloading an empty file
+- **Export** button, after the filters — downloads the products matching the search and selected filters (all pages) to Excel (.xlsx). For loose items only, set **Type** to **Loose** first
+- **Add Product** button (bottom right) — opens a menu with **Add product** and **Import products** (see below)
 - Paginate with 10 / 25 / 50 rows per page
 - Status chip: **active** (green) or inactive
 
@@ -201,7 +200,7 @@ Turn off **Sell online** in the product form to sell a product in store only; it
 
 ### Add a product
 
-1. Click **Add Product**.
+1. Click **Add Product** and choose **Add product**.
 2. Pick a **Product Type**: **Manufacturer**, **Own packed** or **Loose**. A short description of the type appears below the box, and the form opens with only the fields that apply to that type; **Save** stays disabled until a type is picked.
 3. Enter at least **Item Name**, and **Pack Size** / **Pack Unit** for manufacturer and own-packed items. Check the generated **Display Name**. Enter **Barcode** for manufacturer items. For own-packed items the barcode is optional: leave it blank to generate a new one (print it from **Barcode** → **Own Packed Labels**), or scan an own-packed label you already printed to reuse its barcode. Change the **Brand** if the item is packed under another own brand.
 4. Click **Save**.
@@ -218,7 +217,7 @@ The form also holds category, MRP, selling price, tax %, reorder level, unit typ
 
 ### Import products (bulk)
 
-1. Click the file-upload icon next to Refresh to open **Import Products**.
+1. Click **Add Product** (bottom right) and choose **Import products**.
 2. Click **Download template** and fill the **Products** sheet, one product per row. Columns: **Item Name**, **Product Type** (Manufacturer, Own packed or Loose), Brand, Pack Size, Pack Unit, HSN Code, GST %, MRP, Selling Price and Expiry Date (all types). Only Item Name and Product Type are required. The **Instructions** sheet explains each column and has examples.
 3. Drag the Excel (.xlsx) or CSV file onto the dashed box, or click the box to choose it. Click the × next to the file name to remove it. Old .xls files must be saved as .xlsx first.
 4. Optionally click **Check file** to see the result without saving anything, then click **Import**.

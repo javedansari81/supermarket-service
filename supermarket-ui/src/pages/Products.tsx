@@ -12,7 +12,7 @@ import {
 import Grid from '@mui/material/Grid';
 import { DataGrid, GridColDef, GridRenderCellParams } from '@mui/x-data-grid';
 import {
-  Edit, Delete, Search, Refresh, Visibility, Add, Download, Restore, UploadFile, FileDownload, CloudUpload, InsertDriveFile, Close, Scale,
+  Edit, Delete, Search, Refresh, Visibility, Add, Download, Restore, UploadFile, FileDownload, CloudUpload, InsertDriveFile, Close,
 } from '@mui/icons-material';
 import api from '../services/api';
 import PageHeader from '../components/layout/PageHeader';
@@ -167,6 +167,7 @@ const Products: React.FC = () => {
   const [barcodeFilter, setBarcodeFilter] = useState('');
   const [expiryFilter, setExpiryFilter] = useState('');
   const [formLocations, setFormLocations] = useState<FormLocation[]>([]);
+  const [exporting, setExporting] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importBusy, setImportBusy] = useState(false);
@@ -329,26 +330,14 @@ const Products: React.FC = () => {
   };
 
   const handleProductExport = async () => {
+    setExporting(true);
     try {
       const response = await api.get(API_ENDPOINTS.PRODUCTS_EXPORT, { params: listFilters(), responseType: 'blob' });
       downloadBlob(response.data, 'products.xlsx');
     } catch (error) {
       toast.error('Failed to export products');
-    }
-  };
-
-  const handleScaleExport = async () => {
-    try {
-      const response = await api.get(API_ENDPOINTS.BARCODE_SCALE_EXPORT, { responseType: 'blob' });
-      // Header line only: no active loose item with a PLU, so there is nothing to load into the scale
-      const lines = (await (response.data as Blob).text()).trim().split(/\r?\n/);
-      if (lines.length < 2) {
-        toast.error('No active loose items to export for the weighing scale');
-        return;
-      }
-      downloadBlob(response.data, 'scale_items.csv');
-    } catch (error) {
-      toast.error('Failed to export scale items');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -544,15 +533,6 @@ const Products: React.FC = () => {
         actions={
           <>
             <RowAction title="Refresh" icon={<Refresh />} onClick={fetchProducts} />
-            {isAdmin && (
-              <>
-                <RowAction title="Import products from an Excel or CSV file" icon={<UploadFile />} color="primary" onClick={openImport} />
-                <RowAction title="Export products to Excel (with the filters applied)"
-                  icon={<FileDownload />} color="primary" onClick={handleProductExport} />
-                <RowAction title="Export scale file: loose items with PLU and rate, for the weighing scale"
-                  icon={<Scale />} color="primary" onClick={handleScaleExport} />
-              </>
-            )}
           </>
         }
       />
@@ -563,7 +543,7 @@ const Products: React.FC = () => {
             onChange={(e) => { setSearch(e.target.value); setPage(0); }}
             InputProps={{ startAdornment: <InputAdornment position="start"><Search /></InputAdornment> }} />
         <Grid container spacing={2}>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <Grid size={{ xs: 12, sm: 6, md: 'grow' }}>
             <SearchableSelect label="Location" size="small" value={locationFilter} sx={{ width: '100%' }}
               onChange={(v) => { setLocationFilter(v); setPage(0); }}
               options={[
@@ -572,7 +552,7 @@ const Products: React.FC = () => {
                 ...activeLocations.map((l) => ({ value: String(l.id), label: `${l.location_code} (${l.floor})` })),
               ]} />
           </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <Grid size={{ xs: 12, sm: 6, md: 'grow' }}>
             <FormControl size="small" fullWidth>
               <InputLabel shrink>Type</InputLabel>
               <Select label="Type" value={typeFilter} displayEmpty notched
@@ -584,7 +564,7 @@ const Products: React.FC = () => {
               </Select>
             </FormControl>
           </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <Grid size={{ xs: 12, sm: 6, md: 'grow' }}>
             <FormControl size="small" fullWidth>
               <InputLabel shrink>Barcode</InputLabel>
               <Select label="Barcode" value={barcodeFilter} displayEmpty notched
@@ -594,7 +574,7 @@ const Products: React.FC = () => {
               </Select>
             </FormControl>
           </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <Grid size={{ xs: 12, sm: 6, md: 'grow' }}>
             <FormControl size="small" fullWidth>
               <InputLabel shrink>Expiry</InputLabel>
               <Select label="Expiry" value={expiryFilter} displayEmpty notched
@@ -606,6 +586,15 @@ const Products: React.FC = () => {
               </Select>
             </FormControl>
           </Grid>
+          {isAdmin && (
+            <Grid size={{ xs: 12, md: 'auto' }}>
+              <Button variant="outlined" fullWidth startIcon={<FileDownload />} sx={{ height: 40 }}
+                title="Export the products matching the search and filters to Excel"
+                disabled={exporting || loading || total === 0} onClick={handleProductExport}>
+                {exporting ? 'Exporting...' : 'Export'}
+              </Button>
+            </Grid>
+          )}
         </Grid>
         </ListToolbar>
         <DataGrid rows={products} columns={columns} loading={loading} rowCount={total}
@@ -615,7 +604,14 @@ const Products: React.FC = () => {
           onPaginationModelChange={(model) => { setPage(model.page); setPageSize(model.pageSize); }}
           pageSizeOptions={[10, 25, 50]} autoHeight disableRowSelectionOnClick />
       </Card>
-      {isAdmin && <PageFab label="Add Product" onClick={() => handleOpenDialog()} />}
+      {isAdmin && (
+        <PageFab label="Add Product" menu={[
+          { label: 'Add product', description: 'Enter the details of one product', icon: <Add fontSize="small" />,
+            onClick: () => handleOpenDialog() },
+          { label: 'Import products', description: 'Add many from an Excel or CSV file', icon: <UploadFile fontSize="small" />,
+            onClick: openImport },
+        ]} />
+      )}
 
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="md" fullWidth>
         <DialogTitle>{editProduct ? 'Edit Product' : 'Add Product'}</DialogTitle>
